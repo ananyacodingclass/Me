@@ -93,8 +93,10 @@ HTML_TEMPLATE = """
         .lb-row { display: flex; justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid #D6E6F2; font-size: 14px; }
         .lb-row:last-child { border-bottom: none; }
         .lb-rank { font-weight: bold; color: #6A5ACD; }
-        .dpad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; justify-content: center; margin-top: 8px; }
-        .dpad button { margin: 0; padding: 10px; }
+        .dpad { display: grid; grid-template-columns: repeat(3, 56px); gap: 8px; justify-content: center; margin-top: 10px; margin-bottom: 28px; }
+        .dpad button { margin: 0; padding: 12px; font-size: 16px; }
+        .snake-restart-wrap { border-top: 1px solid #D6E6F2; padding-top: 14px; margin-top: 8px; }
+        .snake-restart-btn { background-color: #483D8B; width: 65%; margin: 0 auto; display: block; }
     </style>
 </head>
 <body>
@@ -170,7 +172,7 @@ HTML_TEMPLATE = """
                     <span>Score: <span id="hoopScore">0</span></span>
                     <span>Best: <span id="hoopBest">0</span></span>
                 </div>
-                <p style="font-size: 13px; margin: 4px 0;">Drag backward from the ball & release to shoot into the moving hoop!</p>
+                <p style="font-size: 13px; margin: 4px 0;">Drag backward from the ball & release — bank shots off the backboard count too!</p>
                 <canvas id="hoopCanvas" width="420" height="300"></canvas>
                 <button type="button" onclick="resetHoop()">Reset Ball</button>
             </div>
@@ -192,7 +194,7 @@ HTML_TEMPLATE = """
                     <span>Score: <span id="snakeScore">0</span></span>
                     <span>Best: <span id="snakeBest">0</span></span>
                 </div>
-                <p style="font-size: 13px; margin: 4px 0;">Use Arrow Keys or the buttons below to eat pastel orbs!</p>
+                <p style="font-size: 13px; margin: 4px 0;">Use Arrow Keys or the D-Pad below to eat pastel orbs!</p>
                 <canvas id="snakeCanvas" width="400" height="280"></canvas>
                 <div class="dpad">
                     <div></div><button type="button" onclick="setSnakeDir(0,-1)">▲</button><div></div>
@@ -200,7 +202,9 @@ HTML_TEMPLATE = """
                     <button type="button" onclick="setSnakeDir(0,1)">▼</button>
                     <button type="button" onclick="setSnakeDir(1,0)">▶</button>
                 </div>
-                <button type="button" onclick="startSnake()">Start / Restart Snake</button>
+                <div class="snake-restart-wrap">
+                    <button type="button" class="snake-restart-btn" onclick="startSnake()">Start / Restart Snake</button>
+                </div>
             </div>
 
             <!-- GAME 4: STAR CATCHER -->
@@ -389,22 +393,22 @@ HTML_TEMPLATE = """
                 };
             }
 
-            // --- GAME 1: HOOP SHOOTING ---
+            // --- GAME 1: HOOP SHOOTING (WITH SOLID BOUNCING BACKBOARD & RIM) ---
             const hCanvas = document.getElementById("hoopCanvas");
             const hCtx = hCanvas.getContext("2d");
             let hoopScore = 0, hoopBest = 0;
-            let hoopX = 280, hoopY = 95, hoopDir = 2;
-            let ball = { x: 100, y: 245, r: 14, vx: 0, vy: 0, shooting: false, scored: false };
+            let hoopX = 280, hoopY = 110, hoopDir = 1.8;
+            let ball = { x: 95, y: 245, r: 14, vx: 0, vy: 0, shooting: false, scored: false };
             let dragging = false, dragStart = { x: 0, y: 0 }, dragEnd = { x: 0, y: 0 };
 
             function resetHoop() {
-                ball = { x: 100, y: 245, r: 14, vx: 0, vy: 0, shooting: false, scored: false };
+                ball = { x: 95, y: 245, r: 14, vx: 0, vy: 0, shooting: false, scored: false };
             }
 
             hCanvas.addEventListener("pointerdown", e => {
                 if (ball.shooting) return;
                 const p = getPos(hCanvas, e);
-                if (Math.hypot(p.x - ball.x, p.y - ball.y) < 45) {
+                if (Math.hypot(p.x - ball.x, p.y - ball.y) < 48) {
                     dragging = true;
                     dragStart = { x: ball.x, y: ball.y };
                     dragEnd = p;
@@ -421,18 +425,37 @@ HTML_TEMPLATE = """
 
             function loopHoop() {
                 hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height);
-                hoopX += hoopDir;
-                if (hoopX > 340 || hoopX < 180) hoopDir *= -1;
 
-                hCtx.fillStyle = "#483D8B";
-                hCtx.fillRect(hoopX + 32, hoopY - 45, 8, 55);
+                // Move hoop + backboard assembly
+                hoopX += hoopDir;
+                if (hoopX > 335 || hoopX < 190) hoopDir *= -1;
+
+                // Backboard rectangle coordinates
+                const bbX = hoopX + 30;
+                const bbY = hoopY - 62;
+                const bbW = 12;
+                const bbH = 76;
+
+                // Draw Backboard with inner shooter's square
+                hCtx.fillStyle = "#F7FBFC";
+                hCtx.fillRect(bbX, bbY, bbW, bbH);
+                hCtx.strokeStyle = "#483D8B";
+                hCtx.lineWidth = 3;
+                hCtx.strokeRect(bbX, bbY, bbW, bbH);
+                hCtx.fillStyle = "#6A5ACD";
+                hCtx.fillRect(bbX, hoopY - 26, 4, 24);
+
+                // Draw Rim
+                const rimLeftX = hoopX - 28;
+                const rimRightX = hoopX + 30;
                 hCtx.strokeStyle = "#6A5ACD";
                 hCtx.lineWidth = 5;
                 hCtx.beginPath();
-                hCtx.moveTo(hoopX - 28, hoopY);
-                hCtx.lineTo(hoopX + 32, hoopY);
+                hCtx.moveTo(rimLeftX, hoopY);
+                hCtx.lineTo(rimRightX, hoopY);
                 hCtx.stroke();
 
+                // Aim guide line
                 if (dragging) {
                     hCtx.strokeStyle = "#6A5ACD";
                     hCtx.setLineDash([5, 5]);
@@ -444,12 +467,52 @@ HTML_TEMPLATE = """
                     hCtx.setLineDash([]);
                 }
 
+                // Ball physics + Backboard & Front Rim Bounce Collisions
                 if (ball.shooting) {
                     ball.x += ball.vx;
                     ball.y += ball.vy;
                     ball.vy += 0.42;
 
-                    if (!ball.scored && ball.vy > 0 && Math.abs(ball.x - hoopX) < 24 && Math.abs(ball.y - hoopY) < 12) {
+                    // 1. Backboard collision (circle vs rectangle)
+                    const closestX = Math.max(bbX, Math.min(ball.x, bbX + bbW));
+                    const closestY = Math.max(bbY, Math.min(ball.y, bbY + bbH));
+                    const dx = ball.x - closestX;
+                    const dy = ball.y - closestY;
+                    const dist = Math.hypot(dx, dy);
+
+                    if (dist < ball.r) {
+                        const overlap = ball.r - dist;
+                        if (Math.abs(dx) > Math.abs(dy)) {
+                            // Hit front or back face of backboard -> bounce horizontally!
+                            const sign = dx >= 0 ? 1 : -1;
+                            ball.x += sign * overlap;
+                            ball.vx = -ball.vx * 0.65 + (sign * hoopDir * 0.4);
+                        } else {
+                            // Hit top or bottom edge of backboard -> bounce vertically!
+                            const sign = dy >= 0 ? 1 : -1;
+                            ball.y += sign * overlap;
+                            ball.vy = -ball.vy * 0.65;
+                        }
+                    }
+
+                    // 2. Front rim tip bounce collision
+                    const rimDx = ball.x - rimLeftX;
+                    const rimDy = ball.y - hoopY;
+                    const rimDist = Math.hypot(rimDx, rimDy);
+                    if (rimDist < ball.r + 3 && rimDist > 0) {
+                        const nx = rimDx / rimDist;
+                        const ny = rimDy / rimDist;
+                        ball.x = rimLeftX + nx * (ball.r + 3);
+                        ball.y = hoopY + ny * (ball.r + 3);
+                        const dot = ball.vx * nx + ball.vy * ny;
+                        if (dot < 0) {
+                            ball.vx = (ball.vx - 2 * dot * nx) * 0.7;
+                            ball.vy = (ball.vy - 2 * dot * ny) * 0.7;
+                        }
+                    }
+
+                    // 3. Score detection (passing downward through hoop opening)
+                    if (!ball.scored && ball.vy > 0 && ball.x > rimLeftX + 4 && ball.x < rimRightX - 4 && Math.abs(ball.y - hoopY) < 12) {
                         ball.scored = true;
                         hoopScore++;
                         if (hoopScore > hoopBest) {
@@ -460,7 +523,8 @@ HTML_TEMPLATE = """
                         document.getElementById("hoopBest").textContent = hoopBest;
                     }
 
-                    if (ball.y > hCanvas.height + 20 || ball.x > hCanvas.width + 20 || ball.x < -20) {
+                    // 4. Out-of-bounds reset
+                    if (ball.y > hCanvas.height + 25 || ball.x > hCanvas.width + 25 || ball.x < -25) {
                         if (!ball.scored) {
                             hoopScore = 0;
                             document.getElementById("hoopScore").textContent = 0;
@@ -469,6 +533,7 @@ HTML_TEMPLATE = """
                     }
                 }
 
+                // Draw Basketball
                 hCtx.fillStyle = "#6A5ACD";
                 hCtx.beginPath();
                 hCtx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
