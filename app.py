@@ -27,13 +27,6 @@ AVATAR_STYLES = {
         "peach": {"label": "Peach"},
         "stars": {"label": "Starry lavender"},
     },
-    "avatar_hair": {
-        "natural": {"label": "Natural"},
-        "fringe": {"label": "Chocolate fringe"},
-        "swirl": {"label": "Pink swoop"},
-        "buns": {"label": "Lavender space buns"},
-        "curls": {"label": "Caramel curls"},
-    },
     "avatar_outfit": {
         "none": {"label": "No outfit", "icon": ""},
         "tee": {"label": "Blue T-shirt", "icon": "👕"},
@@ -53,7 +46,7 @@ AVATAR_STYLES = {
     },
 }
 AVATAR_DEFAULTS = {
-    "avatar_background": "sky", "avatar_hair": "natural",
+    "avatar_background": "sky",
     "avatar_outfit": "none", "avatar_accessory": "none",
 }
 
@@ -86,7 +79,6 @@ def get_db():
         cur.execute("""
             ALTER TABLE users
             ADD COLUMN IF NOT EXISTS avatar_background TEXT NOT NULL DEFAULT 'sky',
-            ADD COLUMN IF NOT EXISTS avatar_hair TEXT NOT NULL DEFAULT 'natural',
             ADD COLUMN IF NOT EXISTS avatar_outfit TEXT NOT NULL DEFAULT 'none',
             ADD COLUMN IF NOT EXISTS avatar_accessory TEXT NOT NULL DEFAULT 'none';
         """)
@@ -228,17 +220,13 @@ HTML_TEMPLATE = """
         .avatar-art.avatar-bg-peach { background: #FFDEC4; }
         .avatar-art.avatar-bg-stars { background: radial-gradient(circle at 20% 28%, #FFFBE3 0 5%, transparent 6%), radial-gradient(circle at 84% 20%, #FFFBE3 0 5%, transparent 6%), radial-gradient(circle at 76% 74%, #FFFFFF 0 5%, transparent 6%), #C8B9EF; }
         .avatar-face { position: absolute; top: 17%; left: 50%; transform: translateX(-50%); font-size: calc(var(--avatar-size) * 0.57); line-height: 1; }
-        .avatar-hair { position: absolute; z-index: 1; top: 13%; left: 50%; transform: translateX(-50%); width: 40%; height: 15%; pointer-events: none; }
-        .avatar-hair-fringe { background: #845844; border-radius: 65% 58% 55% 22%; transform: translateX(-50%) rotate(-12deg); }
-        .avatar-hair-swirl { background: #F29FC4; height: 19%; width: 32%; top: 10%; border-radius: 95% 15% 75% 22%; transform: translateX(-50%) rotate(-24deg); box-shadow: inset 0 2px #FFD2E7; }
-        .avatar-hair-buns { width: 51%; height: 22%; top: 7%; background: radial-gradient(circle at 18% 55%, #A78BDD 0 29%, transparent 31%), radial-gradient(circle at 82% 55%, #A78BDD 0 29%, transparent 31%); }
-        .avatar-hair-curls { width: 46%; height: 21%; top: 10%; background: radial-gradient(circle at 17% 64%, #C78C53 0 21%, transparent 23%), radial-gradient(circle at 37% 45%, #C78C53 0 25%, transparent 27%), radial-gradient(circle at 65% 45%, #C78C53 0 25%, transparent 27%), radial-gradient(circle at 85% 64%, #C78C53 0 21%, transparent 23%); }
         .avatar-outfit { position: absolute; bottom: 1%; left: 50%; transform: translateX(-50%); font-size: calc(var(--avatar-size) * 0.30); line-height: 1; z-index: 2; }
         .avatar-accessory { position: absolute; top: 3%; right: 3%; font-size: calc(var(--avatar-size) * 0.30); line-height: 1; z-index: 3; }
         .avatar-accessory-crown, .avatar-accessory-cap { right: auto; left: 50%; transform: translateX(-50%); top: 1%; }
         .avatar-accessory-glasses { right: auto; left: 50%; transform: translateX(-50%); top: 40%; font-size: calc(var(--avatar-size) * 0.38); }
         .wardrobe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: left; margin: 12px 0; }
         .wardrobe-field { display: block; min-width: 0; font-size: 13px; font-weight: bold; color: #483D8B; }
+        .wardrobe-field:last-child { grid-column: 1 / -1; }
         .wardrobe-field select { background: #D6E6F2; border: 1px solid #B9D7EA; margin: 4px 0 0; font-size: 13px; }
         .wardrobe-heading { margin: 15px 0 5px; font-size: 15px; }
         .streak-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #F3CED8; background: #FDE8F2; color: #75446D; padding: 9px 10px; border-radius: 8px; font-size: 13px; }
@@ -447,9 +435,9 @@ HTML_TEMPLATE = """
                     {% endfor %}
                 </div>
                 <h4 class="wardrobe-heading">✨ Avatar Wardrobe</h4>
-                <p style="font-size: 13px; margin: 4px 0;">Mix and match your hairstyle, outfit, accessories and background.</p>
+                <p style="font-size: 13px; margin: 4px 0;">Mix and match your outfit, accessories and background.</p>
                 <div class="wardrobe-grid" id="wardrobeGrid">
-                    {% for field, label in [('avatar_background', 'Background'), ('avatar_hair', 'Hairstyle'), ('avatar_outfit', 'Outfit'), ('avatar_accessory', 'Accessory')] %}
+                    {% for field, label in [('avatar_background', 'Background'), ('avatar_outfit', 'Outfit'), ('avatar_accessory', 'Accessory')] %}
                     <label class="wardrobe-field" for="style-{{ field }}">{{ label }}
                         <select name="{{ field }}" id="style-{{ field }}" onchange="selectAvatarStyle(this)">
                             {% for value, item in avatar_styles[field].items() %}
@@ -555,12 +543,11 @@ HTML_TEMPLATE = """
             function avatarMarkup(person, large = false) {
                 const face = avatarFaces.includes(person.avatar) ? person.avatar : "🐱";
                 const bg = avatarStyle(person, "avatar_background");
-                const hair = avatarStyle(person, "avatar_hair");
-                const outfit = avatarStyle(person, "avatar_outfit");
+                    const outfit = avatarStyle(person, "avatar_outfit");
                 const accessory = avatarStyle(person, "avatar_accessory");
                 const outfitIcon = avatarCatalog.avatar_outfit[outfit].icon;
                 const accessoryIcon = avatarCatalog.avatar_accessory[accessory].icon;
-                return `<span aria-hidden="true" class="avatar-art ${large ? 'large' : ''} avatar-bg-${bg}"><span class="avatar-face">${escapeHtml(face)}</span>${hair === 'natural' ? '' : `<span class="avatar-hair avatar-hair-${hair}"></span>`}${outfitIcon ? `<span class="avatar-outfit">${escapeHtml(outfitIcon)}</span>` : ''}${accessoryIcon ? `<span class="avatar-accessory avatar-accessory-${accessory}">${escapeHtml(accessoryIcon)}</span>` : ''}</span>`;
+                return `<span aria-hidden="true" class="avatar-art ${large ? 'large' : ''} avatar-bg-${bg}"><span class="avatar-face">${escapeHtml(face)}</span>${outfitIcon ? `<span class="avatar-outfit">${escapeHtml(outfitIcon)}</span>` : ''}${accessoryIcon ? `<span class="avatar-accessory avatar-accessory-${accessory}">${escapeHtml(accessoryIcon)}</span>` : ''}</span>`;
             }
 
             function renderProfileAvatar() {
@@ -1802,7 +1789,7 @@ def index():
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""
-        SELECT username, avatar, bio, avatar_background, avatar_hair,
+        SELECT username, avatar, bio, avatar_background,
                avatar_outfit, avatar_accessory
         FROM users ORDER BY username ASC;
     """)
@@ -1915,12 +1902,11 @@ def api_avatar():
     cur.execute("""
         UPDATE users SET avatar = %s,
             avatar_background = COALESCE(%s, avatar_background),
-            avatar_hair = COALESCE(%s, avatar_hair),
             avatar_outfit = COALESCE(%s, avatar_outfit),
             avatar_accessory = COALESCE(%s, avatar_accessory)
         WHERE username = %s
-        RETURNING avatar, avatar_background, avatar_hair, avatar_outfit, avatar_accessory;
-    """, (avatar, styles.get("avatar_background"), styles.get("avatar_hair"),
+        RETURNING avatar, avatar_background, avatar_outfit, avatar_accessory;
+    """, (avatar, styles.get("avatar_background"),
           styles.get("avatar_outfit"), styles.get("avatar_accessory"), session["user"]))
     saved = cur.fetchone()
     conn.commit()
@@ -1961,7 +1947,7 @@ def api_users():
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""
-        SELECT username, avatar, bio, avatar_background, avatar_hair,
+        SELECT username, avatar, bio, avatar_background,
                avatar_outfit, avatar_accessory
         FROM users ORDER BY username ASC;
     """)
@@ -1983,7 +1969,7 @@ def api_messages():
     if target == "ALL":
         cur.execute("""
             SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar,
-                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
+                   u.avatar_background, u.avatar_outfit, u.avatar_accessory
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE m.recipient = 'ALL'
@@ -1992,7 +1978,7 @@ def api_messages():
     else:
         cur.execute("""
             SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar,
-                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
+                   u.avatar_background, u.avatar_outfit, u.avatar_accessory
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE (m.sender = %s AND m.recipient = %s) OR (m.sender = %s AND m.recipient = %s)
@@ -2240,7 +2226,7 @@ def api_leaderboard():
     for game in ("hoop", "bomb", "snake", "catch", "flappy", "candy"):
         cur.execute("""
             SELECT s.username, s.best_score, COALESCE(u.avatar, '🐱') AS avatar,
-                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
+                   u.avatar_background, u.avatar_outfit, u.avatar_accessory
             FROM scores s
             LEFT JOIN users u ON s.username = u.username
             WHERE s.game = %s
