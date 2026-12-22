@@ -30,12 +30,17 @@ def get_db():
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 password_hash TEXT NOT NULL,
-                avatar TEXT NOT NULL DEFAULT '🐱'
+                avatar TEXT NOT NULL DEFAULT '🐱',
+                bio TEXT NOT NULL DEFAULT ''
             );
         """)
         cur.execute("""
             ALTER TABLE users
             ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '🐱';
+        """)
+        cur.execute("""
+            ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT '';
         """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS messages (
@@ -123,6 +128,11 @@ HTML_TEMPLATE = """
         .avatar-opt { background-color: #D6E6F2; color: #483D8B; border: 2px solid transparent; border-radius: 10px; font-size: 24px; padding: 8px; margin: 0; cursor: pointer; }
         .avatar-opt:hover { background-color: #B9D7EA; }
         .avatar-opt.selected { border-color: #6A5ACD; background-color: #F7FBFC; box-shadow: 0 0 0 2px #6A5ACD; }
+        .bio-label { display: block; text-align: left; font-weight: bold; margin: 18px 0 6px; font-size: 14px; }
+        .bio-input { resize: vertical; min-height: 100px; width: 100%; padding: 10px; border: 1px solid #B9D7EA; box-sizing: border-box; border-radius: 8px; background: #fff; font: inherit; color: #483D8B; }
+        .bio-count { text-align: right; font-size: 12px; margin: 4px 0; color: #645794; }
+        .bio-preview { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: #D6E6F2; border-radius: 8px; padding: 12px; font-size: 14px; margin: 8px 0 0; }
+        .member-profile { margin-top: 12px; }
         .profile-preview { font-size: 54px; background-color: #D6E6F2; width: 88px; height: 88px; line-height: 88px; border-radius: 50%; margin: 0 auto 10px auto; border: 3px solid #6A5ACD; }
     </style>
 </head>
@@ -208,7 +218,8 @@ HTML_TEMPLATE = """
                 <button type="button" class="tab-btn" id="btnBomb" onclick="selectGame('bomb')">Click the Bombs</button>
                 <button type="button" class="tab-btn" id="btnSnake" onclick="selectGame('snake')">Pastel Snake</button>
                 <button type="button" class="tab-btn" id="btnCatch" onclick="selectGame('catch')">Star Catcher</button>
-                <button type="button" class="tab-btn" id="btnFlappy" style="grid-column: span 2;" onclick="selectGame('flappy')">Pastel Flappy Bird</button>
+                <button type="button" class="tab-btn" id="btnFlappy" onclick="selectGame('flappy')">Pastel Flappy Bird</button>
+                <button type="button" class="tab-btn" id="btnCandy" onclick="selectGame('candy')">🍬 Candy Shooting</button>
             </div>
 
             <!-- GAME 1: HOOP SHOOTING -->
@@ -273,6 +284,18 @@ HTML_TEMPLATE = """
                 <canvas id="flappyCanvas" width="420" height="300"></canvas>
                 <button type="button" onclick="startFlappy()">Start / Restart Flappy</button>
             </div>
+            <!-- GAME 6: CANDY SHOOTING -->
+            <div id="gameCandy" class="game-card" style="display: none;">
+                <div class="score-bar">
+                    <span>Score: <span id="candyScore">0</span></span>
+                    <span>Best: <span id="candyBest">{{ candy_best }}</span></span>
+                    <span>Time: <span id="candyTime">30</span>s</span>
+                </div>
+                <p style="font-size: 13px; margin: 4px 0;">Tap or click to launch sugar stars at drifting sweets! Golden candies earn extra points. You have 30 seconds!</p>
+                <canvas id="candyCanvas" width="420" height="300" aria-label="Candy shooting game"></canvas>
+                <button type="button" onclick="startCandy()">Start / Restart Candy Shooting</button>
+                <p id="candyStatus" role="status" style="font-size: 13px; margin: 8px 0 0;"></p>
+            </div>
         </div>
 
         <!-- PAGE 3: LEADERBOARD -->
@@ -296,6 +319,25 @@ HTML_TEMPLATE = """
                 </div>
                 <button type="button" onclick="saveAvatar()">Save Avatar</button>
                 <p class="success" id="avatarStatus" style="margin-top: 8px;"></p>
+                <div class="bio-preview" id="yourBioPreview" {% if not bio %}style="display: none;"{% endif %}>{{ bio }}</div>
+                <label class="bio-label" for="bioInput">Your Bio</label>
+                <textarea class="bio-input" id="bioInput" maxlength="200" rows="4" placeholder="Tell your friends a little about yourself...">{{ bio }}</textarea>
+                <div class="bio-count"><span id="bioCount">0</span>/200 characters</div>
+                <button type="button" id="saveBioButton" onclick="saveBio()">Save Bio</button>
+                <p id="bioStatus" class="success" role="status" style="margin-top: 8px;"></p>
+            </div>
+            <div class="profile-card member-profile">
+                <h3>Friends' Profiles</h3>
+                <label for="memberProfileSelect" style="font-size: 13px;">Choose a member to view their avatar and bio:</label>
+                <select id="memberProfileSelect" onchange="showMemberProfile()">
+                    <option value="">Select a member</option>
+                </select>
+                <div id="memberProfileDetails" style="display: none;">
+                    <div class="profile-preview" id="memberAvatar"></div>
+                    <p id="memberName" style="font-weight: bold;"></p>
+                    <div class="bio-preview" id="memberBio"></div>
+                </div>
+                <p id="memberProfileStatus" role="status" style="font-size: 13px;"></p>
             </div>
         </div>
     {% endif %}
@@ -322,13 +364,18 @@ HTML_TEMPLATE = """
 
     {% if page == 'chat' %}
         <script>
-            const currentUser = "{{ user }}";
-            let currentAvatar = "{{ avatar }}";
-            let selectedProfileAvatar = "{{ avatar }}";
+            const currentUser = {{ user | tojson }};
+            let currentAvatar = {{ avatar | tojson }};
+            let selectedProfileAvatar = currentAvatar;
+            let memberProfiles = [];
+            let activePage = "chat";
+            let activeGame = "hoop";
             let currentRecipient = "ALL";
             let lastMsgSignature = "";
 
             function switchPage(page) {
+                if (page !== "games" && candyRunning) endCandy("Round ended");
+                activePage = page;
                 document.getElementById("pageChat").style.display = page === "chat" ? "block" : "none";
                 document.getElementById("pageGames").style.display = page === "games" ? "block" : "none";
                 document.getElementById("pageBoard").style.display = page === "board" ? "block" : "none";
@@ -338,6 +385,7 @@ HTML_TEMPLATE = """
                 document.getElementById("tabBoard").classList.toggle("active", page === "board");
                 document.getElementById("tabProfile").classList.toggle("active", page === "profile");
                 if (page === "board") fetchLeaderboard();
+                if (page === "profile") fetchMemberProfiles();
             }
 
             function selectProfileAvatar(av, btn) {
@@ -363,8 +411,80 @@ HTML_TEMPLATE = """
                 }
             }
 
+            const bioInput = document.getElementById("bioInput");
+            function updateBioCount() {
+                document.getElementById("bioCount").textContent = bioInput.value.length;
+            }
+            bioInput.addEventListener("input", updateBioCount);
+            updateBioCount();
+
+            async function saveBio() {
+                const status = document.getElementById("bioStatus");
+                const button = document.getElementById("saveBioButton");
+                const submittedBio = bioInput.value;
+                button.disabled = true;
+                status.className = "success";
+                status.textContent = "Saving...";
+                try {
+                    const res = await fetch("/api/bio", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ bio: submittedBio })
+                    });
+                    if (!res.ok) throw new Error("Unable to save bio");
+                    const data = await res.json();
+                    if (bioInput.value === submittedBio) {
+                        bioInput.value = data.bio;
+                        updateBioCount();
+                    }
+                    const preview = document.getElementById("yourBioPreview");
+                    preview.textContent = data.bio;
+                    preview.style.display = data.bio ? "block" : "none";
+                    status.textContent = "Bio saved!";
+                } catch (err) {
+                    status.className = "error";
+                    status.textContent = "Couldn't save your bio. Please try again.";
+                } finally {
+                    button.disabled = false;
+                }
+            }
+
+            async function fetchMemberProfiles() {
+                const status = document.getElementById("memberProfileStatus");
+                const select = document.getElementById("memberProfileSelect");
+                try {
+                    const res = await fetch("/api/users");
+                    if (!res.ok) throw new Error("Unable to load profiles");
+                    memberProfiles = (await res.json()).filter(u => u.username !== currentUser);
+                    const selected = select.value;
+                    select.replaceChildren(new Option("Select a member", ""));
+                    memberProfiles.forEach(u => {
+                        select.add(new Option(u.avatar + " " + u.username, u.username));
+                    });
+                    if (memberProfiles.some(u => u.username === selected)) select.value = selected;
+                    status.textContent = memberProfiles.length ? "" : "No other members yet.";
+                    showMemberProfile();
+                } catch (err) {
+                    document.getElementById("memberProfileDetails").style.display = "none";
+                    status.textContent = "Couldn't load profiles. Open the Profile tab again to retry.";
+                }
+            }
+
+            function showMemberProfile() {
+                const selected = document.getElementById("memberProfileSelect").value;
+                const member = memberProfiles.find(u => u.username === selected);
+                const details = document.getElementById("memberProfileDetails");
+                details.style.display = member ? "block" : "none";
+                if (!member) return;
+                document.getElementById("memberAvatar").textContent = member.avatar;
+                document.getElementById("memberName").textContent = member.username;
+                document.getElementById("memberBio").textContent = member.bio || "No bio yet.";
+            }
+
             function selectGame(game) {
-                ["hoop", "bomb", "snake", "catch", "flappy"].forEach(g => {
+                if (game !== "candy" && candyRunning) endCandy("Round ended");
+                activeGame = game;
+                ["hoop", "bomb", "snake", "catch", "flappy", "candy"].forEach(g => {
                     const cap = g.charAt(0).toUpperCase() + g.slice(1);
                     document.getElementById("game" + cap).style.display = game === g ? "block" : "none";
                     document.getElementById("btn" + cap).classList.toggle("active", game === g);
@@ -384,6 +504,7 @@ HTML_TEMPLATE = """
             }
 
             async function fetchLeaderboard() {
+                await candyPendingSave;
                 const res = await fetch("/api/leaderboard");
                 const data = await res.json();
                 const container = document.getElementById("leaderboardContainer");
@@ -392,7 +513,8 @@ HTML_TEMPLATE = """
                     bomb: "💣 Click the Bombs",
                     snake: "🐍 Pastel Snake",
                     catch: "⭐ Star Catcher",
-                    flappy: "🐦 Pastel Flappy Bird"
+                    flappy: "🐦 Pastel Flappy Bird",
+                    candy: "🍬 Candy Shooting"
                 };
                 container.innerHTML = "";
                 Object.keys(titles).forEach(gameKey => {
@@ -791,7 +913,7 @@ HTML_TEMPLATE = """
             }
 
             window.addEventListener("keydown", e => {
-                if (document.getElementById("gameSnake").style.display === "none") return;
+                if (activePage !== "games" || activeGame !== "snake" || e.target.matches("input, textarea, select, [contenteditable]")) return;
                 if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
                 if (e.key === "ArrowUp") setSnakeDir(0, -1);
                 if (e.key === "ArrowDown") setSnakeDir(0, 1);
@@ -966,7 +1088,7 @@ HTML_TEMPLATE = """
             });
 
             window.addEventListener("keydown", e => {
-                if (e.code === "Space" && document.getElementById("gameFlappy").style.display !== "none") {
+                if (e.code === "Space" && activePage === "games" && activeGame === "flappy" && !e.target.matches("input, textarea, select, button, [contenteditable]")) {
                     e.preventDefault();
                     flapBird();
                 }
@@ -1076,6 +1198,207 @@ HTML_TEMPLATE = """
                 requestAnimationFrame(loopFlappy);
             }
             loopFlappy();
+
+            // --- GAME 6: CANDY SHOOTING ---
+            const candyCanvas = document.getElementById("candyCanvas");
+            const candyCtx = candyCanvas.getContext("2d");
+            const candyW = candyCanvas.width, candyH = candyCanvas.height;
+            const candyLaunch = { x: candyW / 2, y: candyH - 22 };
+            const sweets = ["🍬", "🍭", "🍫", "🧁"];
+            let candyScore = 0, candyBest = {{ candy_best | tojson }};
+            let candyRunning = false, candyFinished = false;
+            let candyTargets = [], candyShots = [], candyPops = [];
+            let candyStart = 0, candyLastFrame = 0, candyLastShot = 0, candySpawn = 0;
+            let candyRaf = null, candyRound = 0;
+            let candyPendingSave = Promise.resolve();
+
+            function spawnCandy() {
+                const golden = Math.random() < 0.18;
+                candyTargets.push({
+                    x: 25 + Math.random() * (candyW - 50),
+                    y: -20, r: 17,
+                    speed: 35 + Math.random() * 40 + Math.min(candyScore, 70) * 0.45,
+                    dx: (Math.random() - 0.5) * 42,
+                    icon: golden ? "⭐" : sweets[Math.floor(Math.random() * sweets.length)],
+                    points: golden ? 3 : 1
+                });
+            }
+
+            function startCandy() {
+                if (candyRunning) endCandy("Round restarted");
+                candyRound++;
+                candyScore = 0;
+                candyTargets = [];
+                candyShots = [];
+                candyPops = [];
+                candyStart = performance.now();
+                candyLastFrame = candyStart;
+                candyLastShot = -Infinity;
+                candySpawn = 0;
+                candyRunning = true;
+                candyFinished = false;
+                document.getElementById("candyScore").textContent = 0;
+                document.getElementById("candyTime").textContent = 30;
+                document.getElementById("candyStatus").textContent = "Pop as many sweets as you can!";
+                spawnCandy();
+                candyRaf = requestAnimationFrame(loopCandy);
+            }
+
+            candyCanvas.addEventListener("pointerdown", e => {
+                if (!candyRunning || activePage !== "games" || activeGame !== "candy") return;
+                if (e.pointerType === "mouse" && e.button !== 0) return;
+                e.preventDefault();
+                const now = performance.now();
+                if (now - candyLastShot < 110) return;
+                const p = getPos(candyCanvas, e);
+                const dx = p.x - candyLaunch.x, dy = p.y - candyLaunch.y;
+                if (dy >= -8) return;
+                const distance = Math.hypot(dx, dy);
+                candyLastShot = now;
+                candyShots.push({ x: candyLaunch.x, y: candyLaunch.y,
+                    vx: dx / distance * 510, vy: dy / distance * 510 });
+            });
+
+            async function saveCandyScore(round, score) {
+                if (score <= 0) return;
+                try {
+                    const res = await fetch("/api/score", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ game: "candy", score: score })
+                    });
+                    if (!res.ok) throw new Error("Score not saved");
+                    if (round === candyRound && !candyRunning)
+                        document.getElementById("candyStatus").textContent += " Score saved!";
+                } catch (err) {
+                    if (round === candyRound && !candyRunning)
+                        document.getElementById("candyStatus").textContent += " Score couldn't be saved.";
+                }
+            }
+
+            function endCandy(reason) {
+                if (!candyRunning) return;
+                candyRunning = false;
+                candyFinished = true;
+                if (candyRaf !== null) cancelAnimationFrame(candyRaf);
+                candyRaf = null;
+                document.getElementById("candyStatus").textContent = reason + " — Score: " + candyScore + ".";
+                drawCandy();
+                const round = candyRound, score = candyBest;
+                candyPendingSave = candyPendingSave.then(() => saveCandyScore(round, score));
+            }
+
+            function drawCandy() {
+                const ctx = candyCtx;
+                ctx.clearRect(0, 0, candyW, candyH);
+                const sky = ctx.createLinearGradient(0, 0, 0, candyH);
+                sky.addColorStop(0, "#FDECF5");
+                sky.addColorStop(1, "#D6E6F2");
+                ctx.fillStyle = sky;
+                ctx.fillRect(0, 0, candyW, candyH);
+                ctx.fillStyle = "rgba(255,255,255,0.65)";
+                for (let x = 18; x < candyW; x += 38) {
+                    for (let y = 16; y < candyH - 35; y += 38) {
+                        ctx.beginPath();
+                        ctx.arc(x, y, 2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+                ctx.fillStyle = "#C7B4F7";
+                ctx.fillRect(0, candyH - 12, candyW, 12);
+                ctx.beginPath();
+                ctx.arc(candyLaunch.x, candyLaunch.y + 3, 21, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.font = "25px Arial";
+                ctx.fillText("✨", candyLaunch.x, candyLaunch.y + 3);
+
+                if (candyRunning) {
+                    candyTargets.forEach(t => {
+                        ctx.beginPath();
+                        ctx.arc(t.x, t.y, t.r + 2, 0, Math.PI * 2);
+                        ctx.fillStyle = t.points === 3 ? "#FFE6A5" : "#FFF8FB";
+                        ctx.fill();
+                        ctx.strokeStyle = t.points === 3 ? "#D5A245" : "#DABCEB";
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+                        ctx.font = "25px Arial";
+                        ctx.fillText(t.icon, t.x, t.y + 1);
+                    });
+                    candyShots.forEach(s => {
+                        ctx.font = "16px Arial";
+                        ctx.fillText("✦", s.x, s.y);
+                    });
+                    candyPops.forEach(p => {
+                        ctx.save();
+                        ctx.globalAlpha = Math.min(1, p.life / 0.3);
+                        ctx.fillStyle = "#8255B0";
+                        ctx.font = "bold 18px Arial";
+                        ctx.fillText("+" + p.points + " ✨", p.x, p.y);
+                        ctx.restore();
+                    });
+                } else {
+                    ctx.fillStyle = "#FFFFFF";
+                    ctx.fillRect(35, 83, candyW - 70, 111);
+                    ctx.fillStyle = "#6A5ACD";
+                    ctx.font = "bold 23px Arial";
+                    ctx.fillText(candyFinished ? "Sweet round!" : "Candy Shooting", candyW / 2, 115);
+                    ctx.font = "16px Arial";
+                    ctx.fillText(candyFinished ? "Score: " + candyScore : "Pop candy with sugar stars!", candyW / 2, 146);
+                    ctx.font = "13px Arial";
+                    ctx.fillText("Press Start to play", candyW / 2, 171);
+                }
+            }
+
+            function loopCandy(now) {
+                if (!candyRunning) return;
+                const remaining = Math.max(0, 30 - (now - candyStart) / 1000);
+                document.getElementById("candyTime").textContent = Math.ceil(remaining);
+                if (remaining <= 0) {
+                    endCandy("Time's up!");
+                    return;
+                }
+                const dt = Math.min(0.05, Math.max(0, (now - candyLastFrame) / 1000));
+                candyLastFrame = now;
+                candySpawn += dt;
+                if (candySpawn >= Math.max(0.30, 0.62 - candyScore * 0.003)) {
+                    candySpawn = 0;
+                    spawnCandy();
+                }
+                candyTargets.forEach(t => {
+                    t.y += t.speed * dt;
+                    t.x += t.dx * dt;
+                    if (t.x < t.r || t.x > candyW - t.r) {
+                        t.x = Math.max(t.r, Math.min(candyW - t.r, t.x));
+                        t.dx *= -1;
+                    }
+                });
+                candyTargets = candyTargets.filter(t => t.y < candyH + t.r);
+
+                for (let i = candyShots.length - 1; i >= 0; i--) {
+                    const shot = candyShots[i];
+                    shot.x += shot.vx * dt;
+                    shot.y += shot.vy * dt;
+                    const hit = candyTargets.findIndex(t => Math.hypot(t.x - shot.x, t.y - shot.y) < t.r + 7);
+                    if (hit !== -1) {
+                        const t = candyTargets.splice(hit, 1)[0];
+                        candyShots.splice(i, 1);
+                        candyPops.push({ x: t.x, y: t.y, points: t.points, life: 0.7 });
+                        candyScore += t.points;
+                        candyBest = Math.max(candyBest, candyScore);
+                        document.getElementById("candyScore").textContent = candyScore;
+                        document.getElementById("candyBest").textContent = candyBest;
+                    } else if (shot.x < -10 || shot.x > candyW + 10 || shot.y < -10) {
+                        candyShots.splice(i, 1);
+                    }
+                }
+                candyPops.forEach(p => { p.life -= dt; p.y -= 30 * dt; });
+                candyPops = candyPops.filter(p => p.life > 0);
+                drawCandy();
+                candyRaf = requestAnimationFrame(loopCandy);
+            }
+            drawCandy();
         </script>
     {% endif %}
 </div>
@@ -1092,10 +1415,14 @@ def index():
         return render_template_string(HTML_TEMPLATE, page="login")
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username, avatar FROM users ORDER BY username ASC;")
+    cur.execute("SELECT username, avatar, bio FROM users ORDER BY username ASC;")
     all_users = cur.fetchall()
     me = next((u for u in all_users if u["username"] == session["user"]), None)
     my_avatar = me["avatar"] if me else "🐱"
+    my_bio = me["bio"] if me else ""
+    cur.execute("SELECT best_score FROM scores WHERE username = %s AND game = 'candy';", (session["user"],))
+    candy_row = cur.fetchone()
+    candy_best = candy_row["best_score"] if candy_row else 0
     cur.close()
     conn.close()
     return render_template_string(
@@ -1103,6 +1430,8 @@ def index():
         page="chat",
         user=session["user"],
         avatar=my_avatar,
+        bio=my_bio,
+        candy_best=candy_best,
         all_users=all_users,
         avatars=AVATARS,
     )
@@ -1185,13 +1514,36 @@ def api_avatar():
     return jsonify({"status": "ok", "avatar": avatar})
 
 
+@app.route("/api/bio", methods=["POST"])
+def api_bio():
+    if "user" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("bio"), str):
+        return jsonify({"error": "Bio must be text"}), 400
+    bio = data["bio"].strip()
+    if len(bio) > 200 or "\x00" in bio:
+        return jsonify({"error": "Bio must be 200 characters or fewer and contain valid text"}), 400
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("UPDATE users SET bio = %s WHERE username = %s;", (bio, session["user"]))
+    updated = cur.rowcount
+    conn.commit()
+    cur.close()
+    conn.close()
+    if not updated:
+        return jsonify({"error": "Account not found"}), 404
+    return jsonify({"status": "ok", "bio": bio})
+
+
 @app.route("/api/users")
 def api_users():
     if "user" not in session:
         return jsonify([]), 401
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username, avatar FROM users ORDER BY username ASC;")
+    cur.execute("SELECT username, avatar, bio FROM users ORDER BY username ASC;")
     users = cur.fetchall()
     cur.close()
     conn.close()
@@ -1287,7 +1639,7 @@ def api_score():
     data = request.get_json()
     game = data.get("game")
     score = int(data.get("score", 0))
-    if game not in ("hoop", "bomb", "snake", "catch", "flappy"):
+    if game not in ("hoop", "bomb", "snake", "catch", "flappy", "candy"):
         return jsonify({"error": "Invalid game"}), 400
 
     conn = get_db()
@@ -1311,7 +1663,7 @@ def api_leaderboard():
     conn = get_db()
     cur = conn.cursor()
     board = {}
-    for game in ("hoop", "bomb", "snake", "catch", "flappy"):
+    for game in ("hoop", "bomb", "snake", "catch", "flappy", "candy"):
         cur.execute("""
             SELECT s.username, s.best_score, COALESCE(u.avatar, '🐱') AS avatar
             FROM scores s
