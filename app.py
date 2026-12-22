@@ -52,6 +52,17 @@ def get_db():
             );
         """)
         cur.execute("""
+            CREATE TABLE IF NOT EXISTS chat_notifications (
+                username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+                message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                PRIMARY KEY (username, message_id)
+            );
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS chat_notifications_message_idx
+            ON chat_notifications (message_id);
+        """)
+        cur.execute("""
             CREATE TABLE IF NOT EXISTS scores (
                 username TEXT NOT NULL,
                 game TEXT NOT NULL,
@@ -107,6 +118,18 @@ HTML_TEMPLATE = """
         .link { text-align: center; margin-top: 15px; font-size: 14px; }
         a { color: #483D8B; text-decoration: none; font-weight: bold; }
         .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .chat-notify-count { display: inline-block; min-width: 16px; padding: 2px 5px; margin-left: 2px; border-radius: 999px; background: #9B4D6A; color: white; font-size: 11px; line-height: 1.15; vertical-align: middle; }
+        .chat-notify-count[hidden], .notification-panel[hidden] { display: none; }
+        .notification-toggle { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #F7FBFC; color: #483D8B; border: 1px solid #D6E6F2; text-align: left; margin: 0 0 10px; padding: 10px 12px; }
+        .notification-toggle:hover { background: #EEE5FA; color: #483D8B; }
+        .notification-toggle.has-unread { background: #FDE8F2; border-color: #D99AB8; }
+        .notification-summary { font-size: 12px; font-weight: normal; text-align: right; }
+        .notification-panel { background: #F7FBFC; border: 1px solid #D6E6F2; border-radius: 9px; padding: 10px; margin: 0 0 12px; }
+        .notification-panel p { margin: 4px; font-size: 13px; overflow-wrap: anywhere; }
+        .notification-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #D6E6F2; color: #483D8B; text-align: left; margin: 4px 0; }
+        .notification-item:hover { background: #6A5ACD; color: white; }
+        .notification-item span:first-child { overflow-wrap: anywhere; min-width: 0; }
+        .notification-item .chat-notify-count { flex-shrink: 0; }
         .chat-controls { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
         .badge { background-color: #6A5ACD; color: white; padding: 5px 12px; border-radius: 12px; font-size: 13px; font-weight: bold; }
         .nav-tabs { display: flex; gap: 6px; margin-bottom: 15px; }
@@ -182,10 +205,20 @@ HTML_TEMPLATE = """
         </div>
 
         <div class="nav-tabs">
-            <button type="button" class="tab-btn active" id="tabChat" onclick="switchPage('chat')">Chat</button>
+            <button type="button" class="tab-btn active" id="tabChat" onclick="switchPage('chat')">Chat <span class="chat-notify-count" id="chatNotifyCount" hidden></span></button>
             <button type="button" class="tab-btn" id="tabGames" onclick="switchPage('games')">Games</button>
             <button type="button" class="tab-btn" id="tabBoard" onclick="switchPage('board')">Leaderboard</button>
             <button type="button" class="tab-btn" id="tabProfile" onclick="switchPage('profile')">Profile</button>
+        </div>
+
+        <!-- Mini notifications stay visible on every app tab. -->
+        <button type="button" class="notification-toggle" id="notificationToggle" aria-expanded="false" aria-controls="notificationPanel" onclick="toggleNotifications()">
+            <span>🔔 Notifications</span>
+            <span class="notification-summary" id="notificationSummary" aria-live="polite">Checking...</span>
+        </button>
+        <div class="notification-panel" id="notificationPanel" hidden>
+            <p id="notificationEmpty">You're all caught up!</p>
+            <div id="notificationList"></div>
         </div>
 
         <!-- PAGE 1: CHAT -->
@@ -371,7 +404,15 @@ HTML_TEMPLATE = """
             let activePage = "chat";
             let activeGame = "hoop";
             let currentRecipient = "ALL";
-            let lastMsgSignature = "";
+            let lastMsgSignature = null;
+            let chatMembers = {{ all_users | tojson }};
+            let unreadChats = [];
+            let unreadByChat = new Map();
+            let lastReadThrough = new Map();
+            let recipientOptionsSignature = "";
+            let notificationListSignature = "";
+            let chatRefreshRunning = false, chatRefreshAgain = false;
+            const appTitle = document.title;
 
             function switchPage(page) {
                 if (page !== "games" && candyRunning) endCandy("Round ended");
@@ -384,6 +425,7 @@ HTML_TEMPLATE = """
                 document.getElementById("tabGames").classList.toggle("active", page === "games");
                 document.getElementById("tabBoard").classList.toggle("active", page === "board");
                 document.getElementById("tabProfile").classList.toggle("active", page === "profile");
+                if (page === "chat") refreshChatState();
                 if (page === "board") fetchLeaderboard();
                 if (page === "profile") fetchMemberProfiles();
             }
@@ -406,8 +448,8 @@ HTML_TEMPLATE = """
                     currentAvatar = selectedProfileAvatar;
                     document.getElementById("topUserBadge").textContent = `${currentAvatar} ${currentUser}`;
                     document.getElementById("avatarStatus").textContent = "Avatar saved!";
-                    lastMsgSignature = "";
-                    fetchMessages();
+                    lastMsgSignature = null;
+                    refreshChatState();
                 }
             }
 
@@ -535,11 +577,148 @@ HTML_TEMPLATE = """
                 });
             }
 
+            // --- CHAT NOTIFICATIONS ---
+            function toggleNotifications(force) {
+                const panel = document.getElementById("notificationPanel");
+                const open = typeof force === "boolean" ? force : panel.hidden;
+                panel.hidden = !open;
+                document.getElementById("notificationToggle").setAttribute("aria-expanded", String(open));
+                if (open) refreshChatState();
+            }
+
+            function openNotificationChat(conversation) {
+                setChatRecipient(conversation);
+                toggleNotifications(false);
+                switchPage("chat");
+            }
+
+            function renderRecipientOptions() {
+                const select = document.getElementById("recipientSelect");
+                const group = "Everyone (Group Chat)";
+                const options = [["ALL", group]];
+                chatMembers.forEach(u => {
+                    if (u.username !== currentUser && u.username !== "ALL") {
+                        options.push([u.username, (u.avatar || "🐱") + " " + u.username + " (Direct Message)"]);
+                    }
+                });
+                // New members can message us before the next user-list refresh.
+                const known = new Set(options.map(o => o[0]));
+                [...unreadChats.map(n => n.conversation), currentRecipient].forEach(name => {
+                    if (!known.has(name)) {
+                        options.push([name, name + " (Direct Message)"]);
+                        known.add(name);
+                    }
+                });
+                const labels = options.map(([name, label]) => {
+                    const count = unreadByChat.get(name) || 0;
+                    return [name, label + (count ? " · " + count + " unread" : "")];
+                });
+                const sig = JSON.stringify(labels);
+                if (sig !== recipientOptionsSignature) {
+                    select.replaceChildren(...labels.map(([value, label]) => new Option(label, value)));
+                    recipientOptionsSignature = sig;
+                }
+                if (select.value !== currentRecipient) select.value = currentRecipient;
+            }
+
+            function renderNotifications() {
+                const total = unreadChats.reduce((sum, item) => sum + item.count, 0);
+                const badge = document.getElementById("chatNotifyCount");
+                const summary = document.getElementById("notificationSummary");
+                const message = total ? total + " unread message" + (total === 1 ? "" : "s") : "All caught up!";
+                badge.hidden = total === 0;
+                badge.textContent = total > 99 ? "99+" : String(total);
+                document.getElementById("notificationToggle").classList.toggle("has-unread", total > 0);
+                if (summary.textContent !== message) summary.textContent = message;
+                document.title = total ? "(" + total + ") " + appTitle : appTitle;
+
+                const list = document.getElementById("notificationList");
+                const signature = JSON.stringify(unreadChats);
+                if (signature !== notificationListSignature) {
+                    list.replaceChildren();
+                    unreadChats.forEach(n => {
+                        const button = document.createElement("button");
+                        button.type = "button";
+                        button.className = "notification-item";
+                        const label = document.createElement("span");
+                        label.textContent = n.conversation === "ALL" ? "💬 Group chat" : "💌 " + n.conversation;
+                        const count = document.createElement("span");
+                        count.className = "chat-notify-count";
+                        count.textContent = String(n.count) + " unread";
+                        button.appendChild(label);
+                        button.appendChild(count);
+                        button.addEventListener("click", () => openNotificationChat(n.conversation));
+                        list.appendChild(button);
+                    });
+                    notificationListSignature = signature;
+                }
+                document.getElementById("notificationEmpty").hidden = total > 0;
+                renderRecipientOptions();
+            }
+
+            async function fetchNotifications() {
+                const res = await fetch("/api/chat/notifications", { cache: "no-store" });
+                if (!res.ok) throw new Error("Unable to load notifications");
+                const data = await res.json();
+                unreadChats = data.map(n => ({conversation: n.conversation, count: Number(n.count)}));
+                unreadByChat = new Map(unreadChats.map(n => [n.conversation, n.count]));
+                renderNotifications();
+            }
+
+            function isChatVisible() {
+                return activePage === "chat" && !document.hidden && document.hasFocus();
+            }
+
+            async function markChatRead(conversation, throughId) {
+                try {
+                    const res = await fetch("/api/chat/read", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ conversation: conversation, through_id: throughId })
+                    });
+                    if (res.ok) lastReadThrough.set(conversation, throughId);
+                } catch (err) {
+                    // Retry next time this conversation is checked.
+                }
+            }
+
+            async function refreshChatState() {
+                if (chatRefreshRunning) {
+                    chatRefreshAgain = true;
+                    return;
+                }
+                chatRefreshRunning = true;
+                try {
+                    if (isChatVisible()) {
+                        try { await fetchMessages(); } catch (err) { /* retry on next poll */ }
+                    }
+                    try {
+                        await fetchNotifications();
+                    } catch (err) {
+                        document.getElementById("notificationSummary").textContent = "Reconnecting...";
+                    }
+                } finally {
+                    chatRefreshRunning = false;
+                    if (chatRefreshAgain) {
+                        chatRefreshAgain = false;
+                        refreshChatState();
+                    }
+                }
+            }
+
             // --- CHAT & DELETE FUNCTIONS ---
+            function setChatRecipient(recipient) {
+                if (currentRecipient !== recipient) {
+                    currentRecipient = recipient;
+                    lastMsgSignature = null;
+                    document.getElementById("chatBox").textContent = "Loading messages...";
+                }
+                renderRecipientOptions();
+            }
+
             function changeChat() {
-                currentRecipient = document.getElementById("recipientSelect").value;
-                lastMsgSignature = "";
-                fetchMessages();
+                setChatRecipient(document.getElementById("recipientSelect").value);
+                refreshChatState();
             }
 
             async function sendMessage(e) {
@@ -554,7 +733,7 @@ HTML_TEMPLATE = """
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ recipient: currentRecipient, text: text })
                 });
-                fetchMessages();
+                refreshChatState();
             }
 
             async function deleteOneMessage(id) {
@@ -563,7 +742,7 @@ HTML_TEMPLATE = """
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ id: id })
                 });
-                fetchMessages();
+                refreshChatState();
             }
 
             async function clearCurrentChat() {
@@ -574,49 +753,51 @@ HTML_TEMPLATE = """
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ recipient: currentRecipient })
                 });
-                lastMsgSignature = "";
-                fetchMessages();
+                lastMsgSignature = null;
+                refreshChatState();
             }
 
             async function fetchMessages() {
-                const res = await fetch("/api/messages?with=" + encodeURIComponent(currentRecipient));
+                if (!isChatVisible()) return;
+                const target = currentRecipient;
+                const res = await fetch("/api/messages?with=" + encodeURIComponent(target), { cache: "no-store" });
+                if (!res.ok) throw new Error("Unable to load messages");
                 const messages = await res.json();
-                const sig = messages.map(m => `${m.id}:${m.avatar}`).join(",");
-                if (sig === lastMsgSignature) return;
-                lastMsgSignature = sig;
-
-                const chatBox = document.getElementById("chatBox");
-                chatBox.innerHTML = "";
-                messages.forEach(m => {
-                    const div = document.createElement("div");
-                    div.className = "msg";
-                    const av = m.avatar || "🐱";
-                    const delBtn = m.sender === currentUser
-                        ? `<button type="button" class="del-msg-btn" title="Delete message" onclick="deleteOneMessage(${m.id})">✕</button>`
-                        : "";
-                    div.innerHTML = `<div class="msg-text"><span class="sender">${escapeHtml(av)} ${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
-                    chatBox.appendChild(div);
-                });
-                chatBox.scrollTop = chatBox.scrollHeight;
+                // A slow response must never replace a different conversation or mark it read.
+                if (!isChatVisible() || target !== currentRecipient) return;
+                const sig = JSON.stringify(messages.map(m => [m.id, m.avatar]));
+                if (sig !== lastMsgSignature) {
+                    lastMsgSignature = sig;
+                    const chatBox = document.getElementById("chatBox");
+                    chatBox.innerHTML = "";
+                    messages.forEach(m => {
+                        const div = document.createElement("div");
+                        div.className = "msg";
+                        const av = m.avatar || "🐱";
+                        const delBtn = m.sender === currentUser
+                            ? `<button type="button" class="del-msg-btn" title="Delete message" onclick="deleteOneMessage(${m.id})">✕</button>`
+                            : "";
+                        div.innerHTML = `<div class="msg-text"><span class="sender">${escapeHtml(av)} ${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
+                        chatBox.appendChild(div);
+                    });
+                    chatBox.scrollTop = chatBox.scrollHeight;
+                }
+                // Only clear notifications through the newest message actually loaded.
+                // Newer arrivals and other conversations remain unread.
+                const newest = messages.length ? messages[messages.length - 1].id : 0;
+                if (newest && (lastReadThrough.get(target) !== newest || unreadByChat.has(target))) {
+                    await markChatRead(target, newest);
+                }
             }
 
             async function fetchUsers() {
-                const res = await fetch("/api/users");
-                const users = await res.json();
-                const select = document.getElementById("recipientSelect");
-                const savedVal = select.value;
-
-                select.innerHTML = '<option value="ALL">Everyone (Group Chat)</option>';
-                users.forEach(u => {
-                    if (u.username !== currentUser) {
-                        const opt = document.createElement("option");
-                        opt.value = u.username;
-                        opt.textContent = `${u.avatar} ${u.username} (Direct Message)`;
-                        select.appendChild(opt);
-                    }
-                });
-                if ([...select.options].some(o => o.value === savedVal)) {
-                    select.value = savedVal;
+                try {
+                    const res = await fetch("/api/users", { cache: "no-store" });
+                    if (!res.ok) return;
+                    chatMembers = await res.json();
+                    renderRecipientOptions();
+                } catch (err) {
+                    // Keep the existing member list until the next successful refresh.
                 }
             }
 
@@ -626,9 +807,14 @@ HTML_TEMPLATE = """
                 return div.innerHTML;
             }
 
-            fetchMessages();
-            setInterval(fetchMessages, 2000);
+            renderRecipientOptions();
+            refreshChatState();
+            setInterval(refreshChatState, 2000);
             setInterval(fetchUsers, 5000);
+            document.addEventListener("visibilitychange", () => {
+                if (!document.hidden) refreshChatState();
+            });
+            window.addEventListener("focus", refreshChatState);
 
             function getPos(canvas, e) {
                 const rect = canvas.getBoundingClientRect();
@@ -1565,7 +1751,7 @@ def api_messages():
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE m.recipient = 'ALL'
-            ORDER BY m.id ASC LIMIT 100;
+            ORDER BY m.id DESC LIMIT 100;
         """)
     else:
         cur.execute("""
@@ -1573,27 +1759,108 @@ def api_messages():
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE (m.sender = %s AND m.recipient = %s) OR (m.sender = %s AND m.recipient = %s)
-            ORDER BY m.id ASC LIMIT 100;
+            ORDER BY m.id DESC LIMIT 100;
         """, (me, target, target, me))
-    msgs = cur.fetchall()
+    # Select the newest 100, then present them from oldest to newest.
+    msgs = list(reversed(cur.fetchall()))
     cur.close()
     conn.close()
     return jsonify(msgs)
+
+
+@app.route("/api/chat/notifications")
+def api_chat_notifications():
+    if "user" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    me = session["user"]
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT CASE WHEN m.recipient = 'ALL' THEN 'ALL' ELSE m.sender END AS conversation,
+               COUNT(*) AS count
+        FROM chat_notifications n
+        JOIN messages m ON m.id = n.message_id
+        WHERE n.username = %s
+          AND m.sender <> %s
+          AND (m.recipient = 'ALL' OR m.recipient = %s)
+        GROUP BY 1
+        ORDER BY MAX(m.id) DESC;
+    """, (me, me, me))
+    result = cur.fetchall()
+    cur.close()
+    conn.close()
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/chat/read", methods=["POST"])
+def api_chat_read():
+    if "user" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request"}), 400
+    conversation = data.get("conversation")
+    through_id = data.get("through_id")
+    if (not isinstance(conversation, str) or not conversation or "\x00" in conversation
+            or type(through_id) is not int or not 1 <= through_id <= 2147483647):
+        return jsonify({"error": "Invalid conversation or message ID"}), 400
+    me = session["user"]
+    conn = get_db()
+    cur = conn.cursor()
+    if conversation == "ALL":
+        cur.execute("""
+            DELETE FROM chat_notifications n
+            USING messages m
+            WHERE n.message_id = m.id AND n.username = %s
+              AND m.id <= %s AND m.recipient = 'ALL';
+        """, (me, through_id))
+    else:
+        cur.execute("""
+            DELETE FROM chat_notifications n
+            USING messages m
+            WHERE n.message_id = m.id AND n.username = %s
+              AND m.id <= %s AND m.recipient = %s AND m.sender = %s;
+        """, (me, through_id, me, conversation))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return jsonify({"status": "ok"})
 
 
 @app.route("/api/send", methods=["POST"])
 def api_send():
     if "user" not in session:
         return jsonify({"error": "Unauthorized"}), 401
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request"}), 400
     recipient = data.get("recipient", "ALL")
-    text = data.get("text", "").strip()
-    if not text:
-        return jsonify({"error": "Empty message"}), 400
+    text = data.get("text", "")
+    if not isinstance(recipient, str) or not recipient or "\x00" in recipient:
+        return jsonify({"error": "Invalid recipient"}), 400
+    if not isinstance(text, str) or not text.strip() or "\x00" in text:
+        return jsonify({"error": "Empty or invalid message"}), 400
+    me = session["user"]
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("INSERT INTO messages (sender, recipient, text) VALUES (%s, %s, %s);", (session["user"], recipient, text))
+    cur.execute("""
+        INSERT INTO messages (sender, recipient, text)
+        VALUES (%s, %s, %s) RETURNING id;
+    """, (me, recipient, text.strip()))
+    message_id = cur.fetchone()["id"]
+
+    # A message and its unread notifications are committed together.
+    # Group messages notify every existing member except the sender;
+    # direct messages notify only the chosen recipient.
+    cur.execute("""
+        INSERT INTO chat_notifications (username, message_id)
+        SELECT username, %s FROM users
+        WHERE username <> %s AND (%s = 'ALL' OR username = %s)
+        ON CONFLICT (username, message_id) DO NOTHING;
+    """, (message_id, me, recipient, recipient))
     conn.commit()
     cur.close()
     conn.close()
