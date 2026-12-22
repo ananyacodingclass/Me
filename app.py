@@ -1,6 +1,7 @@
 from flask import Flask, request, session, redirect, url_for, render_template_string, jsonify
 import os
 import hashlib
+from datetime import datetime, timezone, timedelta
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
@@ -15,6 +16,46 @@ AVATARS = [
     "🦄", "🐧", "🐤", "🦋",
     "🌸", "⭐", "🍓", "🎮"
 ]
+
+# All wardrobe items are free. Only these server-approved values are saved.
+AVATAR_STYLES = {
+    "avatar_background": {
+        "sky": {"label": "Sky blue"},
+        "blush": {"label": "Strawberry pink"},
+        "lilac": {"label": "Lilac"},
+        "mint": {"label": "Mint green"},
+        "peach": {"label": "Peach"},
+        "stars": {"label": "Starry lavender"},
+    },
+    "avatar_hair": {
+        "natural": {"label": "Natural"},
+        "fringe": {"label": "Chocolate fringe"},
+        "swirl": {"label": "Pink swoop"},
+        "buns": {"label": "Lavender space buns"},
+        "curls": {"label": "Caramel curls"},
+    },
+    "avatar_outfit": {
+        "none": {"label": "No outfit", "icon": ""},
+        "tee": {"label": "Blue T-shirt", "icon": "👕"},
+        "hoodie": {"label": "Cozy jacket", "icon": "🧥"},
+        "dress": {"label": "Party dress", "icon": "👗"},
+        "scarf": {"label": "Winter scarf", "icon": "🧣"},
+        "bowtie": {"label": "Bow tie", "icon": "🎀"},
+    },
+    "avatar_accessory": {
+        "none": {"label": "No accessory", "icon": ""},
+        "ribbon": {"label": "Ribbon", "icon": "🎀"},
+        "crown": {"label": "Crown", "icon": "👑"},
+        "flower": {"label": "Flower", "icon": "🌸"},
+        "stars": {"label": "Sparkles", "icon": "✨"},
+        "glasses": {"label": "Glasses", "icon": "🕶️"},
+        "cap": {"label": "Cap", "icon": "🧢"},
+    },
+}
+AVATAR_DEFAULTS = {
+    "avatar_background": "sky", "avatar_hair": "natural",
+    "avatar_outfit": "none", "avatar_accessory": "none",
+}
 
 _db_initialized = False
 
@@ -41,6 +82,27 @@ def get_db():
         cur.execute("""
             ALTER TABLE users
             ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT '';
+        """)
+        cur.execute("""
+            ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS avatar_background TEXT NOT NULL DEFAULT 'sky',
+            ADD COLUMN IF NOT EXISTS avatar_hair TEXT NOT NULL DEFAULT 'natural',
+            ADD COLUMN IF NOT EXISTS avatar_outfit TEXT NOT NULL DEFAULT 'none',
+            ADD COLUMN IF NOT EXISTS avatar_accessory TEXT NOT NULL DEFAULT 'none';
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS chat_streak_days (
+                user_a TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+                user_b TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+                chat_day DATE NOT NULL,
+                a_sent BOOLEAN NOT NULL DEFAULT FALSE,
+                b_sent BOOLEAN NOT NULL DEFAULT FALSE,
+                PRIMARY KEY (user_a, user_b, chat_day)
+            );
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS chat_streak_days_user_b_idx
+            ON chat_streak_days (user_b, chat_day);
         """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS messages (
@@ -156,7 +218,35 @@ HTML_TEMPLATE = """
         .bio-count { text-align: right; font-size: 12px; margin: 4px 0; color: #645794; }
         .bio-preview { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: #D6E6F2; border-radius: 8px; padding: 12px; font-size: 14px; margin: 8px 0 0; }
         .member-profile { margin-top: 12px; }
-        .profile-preview { font-size: 54px; background-color: #D6E6F2; width: 88px; height: 88px; line-height: 88px; border-radius: 50%; margin: 0 auto 10px auto; border: 3px solid #6A5ACD; }
+        .profile-preview { display: flex; justify-content: center; align-items: center; width: 100px; height: 100px; margin: 0 auto 10px; font-size: 54px; }
+        .avatar-art { --avatar-size: 32px; width: var(--avatar-size); height: var(--avatar-size); display: inline-block; vertical-align: middle; position: relative; border-radius: 50%; border: 1.5px solid #8B75CD; box-sizing: border-box; overflow: hidden; background: #D6E6F2; flex-shrink: 0; line-height: 1; }
+        .avatar-art.large { --avatar-size: 96px; border-width: 3px; box-shadow: 0 3px 8px #6A5ACD22; }
+        .avatar-art.avatar-bg-sky { background: #D6E6F2; }
+        .avatar-art.avatar-bg-blush { background: #F7CDE1; }
+        .avatar-art.avatar-bg-lilac { background: #DBCEF8; }
+        .avatar-art.avatar-bg-mint { background: #C5EEDC; }
+        .avatar-art.avatar-bg-peach { background: #FFDEC4; }
+        .avatar-art.avatar-bg-stars { background: radial-gradient(circle at 20% 28%, #FFFBE3 0 5%, transparent 6%), radial-gradient(circle at 84% 20%, #FFFBE3 0 5%, transparent 6%), radial-gradient(circle at 76% 74%, #FFFFFF 0 5%, transparent 6%), #C8B9EF; }
+        .avatar-face { position: absolute; top: 17%; left: 50%; transform: translateX(-50%); font-size: calc(var(--avatar-size) * 0.57); line-height: 1; }
+        .avatar-hair { position: absolute; z-index: 1; top: 13%; left: 50%; transform: translateX(-50%); width: 40%; height: 15%; pointer-events: none; }
+        .avatar-hair-fringe { background: #845844; border-radius: 65% 58% 55% 22%; transform: translateX(-50%) rotate(-12deg); }
+        .avatar-hair-swirl { background: #F29FC4; height: 19%; width: 32%; top: 10%; border-radius: 95% 15% 75% 22%; transform: translateX(-50%) rotate(-24deg); box-shadow: inset 0 2px #FFD2E7; }
+        .avatar-hair-buns { width: 51%; height: 22%; top: 7%; background: radial-gradient(circle at 18% 55%, #A78BDD 0 29%, transparent 31%), radial-gradient(circle at 82% 55%, #A78BDD 0 29%, transparent 31%); }
+        .avatar-hair-curls { width: 46%; height: 21%; top: 10%; background: radial-gradient(circle at 17% 64%, #C78C53 0 21%, transparent 23%), radial-gradient(circle at 37% 45%, #C78C53 0 25%, transparent 27%), radial-gradient(circle at 65% 45%, #C78C53 0 25%, transparent 27%), radial-gradient(circle at 85% 64%, #C78C53 0 21%, transparent 23%); }
+        .avatar-outfit { position: absolute; bottom: 1%; left: 50%; transform: translateX(-50%); font-size: calc(var(--avatar-size) * 0.30); line-height: 1; z-index: 2; }
+        .avatar-accessory { position: absolute; top: 3%; right: 3%; font-size: calc(var(--avatar-size) * 0.30); line-height: 1; z-index: 3; }
+        .avatar-accessory-crown, .avatar-accessory-cap { right: auto; left: 50%; transform: translateX(-50%); top: 1%; }
+        .avatar-accessory-glasses { right: auto; left: 50%; transform: translateX(-50%); top: 40%; font-size: calc(var(--avatar-size) * 0.38); }
+        .wardrobe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: left; margin: 12px 0; }
+        .wardrobe-field { display: block; min-width: 0; font-size: 13px; font-weight: bold; color: #483D8B; }
+        .wardrobe-field select { background: #D6E6F2; border: 1px solid #B9D7EA; margin: 4px 0 0; font-size: 13px; }
+        .wardrobe-heading { margin: 15px 0 5px; font-size: 15px; }
+        .streak-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #F3CED8; background: #FDE8F2; color: #75446D; padding: 9px 10px; border-radius: 8px; font-size: 13px; }
+        .streak-card[hidden] { display: none; }
+        .streak-info { display: block; font-size: 11px; font-weight: normal; margin-top: 3px; }
+        .streak-days { text-align: right; white-space: nowrap; font-size: 13px; font-weight: bold; }
+        @media (max-width: 350px) { .wardrobe-grid { grid-template-columns: 1fr; } }
+        button:disabled { opacity: 0.65; cursor: default; }
     </style>
 </head>
 <body>
@@ -236,6 +326,12 @@ HTML_TEMPLATE = """
                 {% endfor %}
             </select>
 
+            <div id="chatStreakCard" class="streak-card" hidden>
+                <div><strong>🔥 Friendship streak</strong>
+                    <span class="streak-info" id="streakProgress">Both friends send a DM on the same UTC day.</span>
+                </div>
+                <span class="streak-days" id="streakDays" aria-live="polite">0 days</span>
+            </div>
             <div class="chat-box" id="chatBox"></div>
 
             <form id="msgForm" onsubmit="sendMessage(event)">
@@ -344,13 +440,26 @@ HTML_TEMPLATE = """
                 <h3>Your Profile</h3>
                 <div class="profile-preview" id="profileAvatarPreview">{{ avatar }}</div>
                 <p style="font-weight: bold; font-size: 16px; margin: 4px 0 12px 0;">{{ user }}</p>
-                <p style="font-size: 13px; margin: 0 0 8px 0;">Choose a custom avatar for chat & leaderboards:</p>
+                <p style="font-size: 13px; margin: 0 0 8px 0;">Choose an avatar for chat & leaderboards:</p>
                 <div class="avatar-grid" id="profileAvatarGrid">
                     {% for av in avatars %}
                         <button type="button" class="avatar-opt {% if av == avatar %}selected{% endif %}" onclick="selectProfileAvatar('{{ av }}', this)">{{ av }}</button>
                     {% endfor %}
                 </div>
-                <button type="button" onclick="saveAvatar()">Save Avatar</button>
+                <h4 class="wardrobe-heading">✨ Avatar Wardrobe</h4>
+                <p style="font-size: 13px; margin: 4px 0;">Mix and match your hairstyle, outfit, accessories and background.</p>
+                <div class="wardrobe-grid" id="wardrobeGrid">
+                    {% for field, label in [('avatar_background', 'Background'), ('avatar_hair', 'Hairstyle'), ('avatar_outfit', 'Outfit'), ('avatar_accessory', 'Accessory')] %}
+                    <label class="wardrobe-field" for="style-{{ field }}">{{ label }}
+                        <select name="{{ field }}" id="style-{{ field }}" onchange="selectAvatarStyle(this)">
+                            {% for value, item in avatar_styles[field].items() %}
+                                <option value="{{ value }}" {% if avatar_look[field] == value %}selected{% endif %}>{{ item.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    {% endfor %}
+                </div>
+                <button type="button" id="saveAvatarButton" onclick="saveAvatar()">Save Avatar & Style</button>
                 <p class="success" id="avatarStatus" style="margin-top: 8px;"></p>
                 <div class="bio-preview" id="yourBioPreview" {% if not bio %}style="display: none;"{% endif %}>{{ bio }}</div>
                 <label class="bio-label" for="bioInput">Your Bio</label>
@@ -400,6 +509,12 @@ HTML_TEMPLATE = """
             const currentUser = {{ user | tojson }};
             let currentAvatar = {{ avatar | tojson }};
             let selectedProfileAvatar = currentAvatar;
+            const avatarCatalog = {{ avatar_styles | tojson }};
+            const avatarDefaults = {{ avatar_defaults | tojson }};
+            const avatarFaces = {{ avatars | tojson }};
+            let currentAvatarLook = {{ avatar_look | tojson }};
+            let selectedAvatarLook = {...currentAvatarLook};
+            let streaksByFriend = new Map();
             let memberProfiles = [];
             let activePage = "chat";
             let activeGame = "hoop";
@@ -430,26 +545,78 @@ HTML_TEMPLATE = """
                 if (page === "profile") fetchMemberProfiles();
             }
 
+            // The avatar is built from fixed, server-approved style names.
+            function avatarStyle(person, field) {
+                const value = person[field];
+                return typeof value === "string" && Object.prototype.hasOwnProperty.call(avatarCatalog[field], value)
+                    ? value : avatarDefaults[field];
+            }
+
+            function avatarMarkup(person, large = false) {
+                const face = avatarFaces.includes(person.avatar) ? person.avatar : "🐱";
+                const bg = avatarStyle(person, "avatar_background");
+                const hair = avatarStyle(person, "avatar_hair");
+                const outfit = avatarStyle(person, "avatar_outfit");
+                const accessory = avatarStyle(person, "avatar_accessory");
+                const outfitIcon = avatarCatalog.avatar_outfit[outfit].icon;
+                const accessoryIcon = avatarCatalog.avatar_accessory[accessory].icon;
+                return `<span aria-hidden="true" class="avatar-art ${large ? 'large' : ''} avatar-bg-${bg}"><span class="avatar-face">${escapeHtml(face)}</span>${hair === 'natural' ? '' : `<span class="avatar-hair avatar-hair-${hair}"></span>`}${outfitIcon ? `<span class="avatar-outfit">${escapeHtml(outfitIcon)}</span>` : ''}${accessoryIcon ? `<span class="avatar-accessory avatar-accessory-${accessory}">${escapeHtml(accessoryIcon)}</span>` : ''}</span>`;
+            }
+
+            function renderProfileAvatar() {
+                document.getElementById("profileAvatarPreview").innerHTML =
+                    avatarMarkup({avatar: selectedProfileAvatar, ...selectedAvatarLook}, true);
+            }
+
+            function renderTopAvatar() {
+                document.getElementById("topUserBadge").innerHTML =
+                    avatarMarkup({avatar: currentAvatar, ...currentAvatarLook}) + " " + escapeHtml(currentUser);
+            }
+
             function selectProfileAvatar(av, btn) {
+                if (!avatarFaces.includes(av)) return;
                 selectedProfileAvatar = av;
-                document.getElementById("profileAvatarPreview").textContent = av;
+                renderProfileAvatar();
                 document.querySelectorAll("#profileAvatarGrid .avatar-opt").forEach(b => b.classList.remove("selected"));
                 btn.classList.add("selected");
                 document.getElementById("avatarStatus").textContent = "";
             }
 
+            function selectAvatarStyle(select) {
+                if (!Object.prototype.hasOwnProperty.call(avatarCatalog, select.name)) return;
+                if (!Object.prototype.hasOwnProperty.call(avatarCatalog[select.name], select.value)) return;
+                selectedAvatarLook[select.name] = select.value;
+                renderProfileAvatar();
+                document.getElementById("avatarStatus").textContent = "";
+            }
+
             async function saveAvatar() {
-                const res = await fetch("/api/avatar", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ avatar: selectedProfileAvatar })
-                });
-                if (res.ok) {
-                    currentAvatar = selectedProfileAvatar;
-                    document.getElementById("topUserBadge").textContent = `${currentAvatar} ${currentUser}`;
-                    document.getElementById("avatarStatus").textContent = "Avatar saved!";
+                const status = document.getElementById("avatarStatus");
+                const button = document.getElementById("saveAvatarButton");
+                button.disabled = true;
+                status.className = "success";
+                status.textContent = "Saving...";
+                const submitted = {avatar: selectedProfileAvatar, ...selectedAvatarLook};
+                try {
+                    const res = await fetch("/api/avatar", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(submitted)
+                    });
+                    if (!res.ok) throw new Error("Unable to save avatar");
+                    const data = await res.json();
+                    currentAvatar = data.avatar;
+                    currentAvatarLook = Object.fromEntries(Object.keys(avatarDefaults).map(field => [field, avatarStyle(data, field)]));
+                    renderTopAvatar();
+                    status.textContent = "Avatar & style saved!";
                     lastMsgSignature = null;
                     refreshChatState();
+                    fetchUsers();
+                } catch (err) {
+                    status.className = "error";
+                    status.textContent = "Couldn't save your avatar. Please try again.";
+                } finally {
+                    button.disabled = false;
                 }
             }
 
@@ -518,7 +685,7 @@ HTML_TEMPLATE = """
                 const details = document.getElementById("memberProfileDetails");
                 details.style.display = member ? "block" : "none";
                 if (!member) return;
-                document.getElementById("memberAvatar").textContent = member.avatar;
+                document.getElementById("memberAvatar").innerHTML = avatarMarkup(member, true);
                 document.getElementById("memberName").textContent = member.username;
                 document.getElementById("memberBio").textContent = member.bio || "No bio yet.";
             }
@@ -568,8 +735,7 @@ HTML_TEMPLATE = """
                         html += `<div style="font-size: 13px; color: #6A5ACD;">No scores yet — play to claim #1!</div>`;
                     } else {
                         list.forEach((entry, idx) => {
-                            const av = entry.avatar || "🐱";
-                            html += `<div class="lb-row"><span><span class="lb-rank">#${idx + 1}</span> ${escapeHtml(av)} ${escapeHtml(entry.username)}</span><strong>${entry.best_score}</strong></div>`;
+                            html += `<div class="lb-row"><span><span class="lb-rank">#${idx + 1}</span> ${avatarMarkup(entry)} ${escapeHtml(entry.username)}</span><strong>${entry.best_score}</strong></div>`;
                         });
                     }
                     card.innerHTML = html;
@@ -611,7 +777,9 @@ HTML_TEMPLATE = """
                 });
                 const labels = options.map(([name, label]) => {
                     const count = unreadByChat.get(name) || 0;
-                    return [name, label + (count ? " · " + count + " unread" : "")];
+                    const streak = streaksByFriend.get(name);
+                    const streakLabel = streak && streak.days > 0 ? " · 🔥 " + streak.days + (streak.days === 1 ? " day" : " days") : "";
+                    return [name, label + streakLabel + (count ? " · " + count + " unread" : "")];
                 });
                 const sig = JSON.stringify(labels);
                 if (sig !== recipientOptionsSignature) {
@@ -665,6 +833,34 @@ HTML_TEMPLATE = """
                 renderNotifications();
             }
 
+            function renderStreak() {
+                const card = document.getElementById("chatStreakCard");
+                card.hidden = currentRecipient === "ALL" || currentRecipient === currentUser;
+                if (card.hidden) return;
+                const streak = streaksByFriend.get(currentRecipient);
+                const days = streak ? streak.days : 0;
+                const sent = streak ? Number(streak.you_sent_today) + Number(streak.friend_sent_today) : 0;
+                const dayLabel = days + (days === 1 ? " day" : " days");
+                const progress = sent === 2 ? "Both friends chatted today!" : sent + "/2 friends chatted today. Both send a DM on the same UTC day.";
+                if (document.getElementById("streakDays").textContent !== dayLabel)
+                    document.getElementById("streakDays").textContent = dayLabel;
+                if (document.getElementById("streakProgress").textContent !== progress)
+                    document.getElementById("streakProgress").textContent = progress;
+            }
+
+            async function fetchStreaks() {
+                try {
+                    const res = await fetch("/api/chat/streaks", {cache: "no-store"});
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    streaksByFriend = new Map(data.map(item => [item.friend, item]));
+                    renderRecipientOptions();
+                    renderStreak();
+                } catch (err) {
+                    // Keep the last confirmed streaks until the next successful refresh.
+                }
+            }
+
             function isChatVisible() {
                 return activePage === "chat" && !document.hidden && document.hasFocus();
             }
@@ -692,6 +888,7 @@ HTML_TEMPLATE = """
                     if (isChatVisible()) {
                         try { await fetchMessages(); } catch (err) { /* retry on next poll */ }
                     }
+                    if (isChatVisible()) await fetchStreaks();
                     try {
                         await fetchNotifications();
                     } catch (err) {
@@ -714,6 +911,7 @@ HTML_TEMPLATE = """
                     document.getElementById("chatBox").textContent = "Loading messages...";
                 }
                 renderRecipientOptions();
+                renderStreak();
             }
 
             function changeChat() {
@@ -765,7 +963,7 @@ HTML_TEMPLATE = """
                 const messages = await res.json();
                 // A slow response must never replace a different conversation or mark it read.
                 if (!isChatVisible() || target !== currentRecipient) return;
-                const sig = JSON.stringify(messages.map(m => [m.id, m.avatar]));
+                const sig = JSON.stringify(messages.map(m => [m.id, m.avatar, ...Object.keys(avatarDefaults).map(field => m[field])]));
                 if (sig !== lastMsgSignature) {
                     lastMsgSignature = sig;
                     const chatBox = document.getElementById("chatBox");
@@ -773,11 +971,10 @@ HTML_TEMPLATE = """
                     messages.forEach(m => {
                         const div = document.createElement("div");
                         div.className = "msg";
-                        const av = m.avatar || "🐱";
                         const delBtn = m.sender === currentUser
                             ? `<button type="button" class="del-msg-btn" title="Delete message" onclick="deleteOneMessage(${m.id})">✕</button>`
                             : "";
-                        div.innerHTML = `<div class="msg-text"><span class="sender">${escapeHtml(av)} ${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
+                        div.innerHTML = `<div class="msg-text"><span class="sender">${avatarMarkup(m)} ${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
                         chatBox.appendChild(div);
                     });
                     chatBox.scrollTop = chatBox.scrollHeight;
@@ -807,7 +1004,10 @@ HTML_TEMPLATE = """
                 return div.innerHTML;
             }
 
+            renderProfileAvatar();
+            renderTopAvatar();
             renderRecipientOptions();
+            renderStreak();
             refreshChatState();
             setInterval(refreshChatState, 2000);
             setInterval(fetchUsers, 5000);
@@ -1601,11 +1801,16 @@ def index():
         return render_template_string(HTML_TEMPLATE, page="login")
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username, avatar, bio FROM users ORDER BY username ASC;")
+    cur.execute("""
+        SELECT username, avatar, bio, avatar_background, avatar_hair,
+               avatar_outfit, avatar_accessory
+        FROM users ORDER BY username ASC;
+    """)
     all_users = cur.fetchall()
     me = next((u for u in all_users if u["username"] == session["user"]), None)
     my_avatar = me["avatar"] if me else "🐱"
     my_bio = me["bio"] if me else ""
+    my_look = {field: me[field] if me else default for field, default in AVATAR_DEFAULTS.items()}
     cur.execute("SELECT best_score FROM scores WHERE username = %s AND game = 'candy';", (session["user"],))
     candy_row = cur.fetchone()
     candy_best = candy_row["best_score"] if candy_row else 0
@@ -1617,6 +1822,9 @@ def index():
         user=session["user"],
         avatar=my_avatar,
         bio=my_bio,
+        avatar_look=my_look,
+        avatar_styles=AVATAR_STYLES,
+        avatar_defaults=AVATAR_DEFAULTS,
         candy_best=candy_best,
         all_users=all_users,
         avatars=AVATARS,
@@ -1687,17 +1895,40 @@ def logout():
 def api_avatar():
     if "user" not in session:
         return jsonify({"error": "Unauthorized"}), 401
-    avatar = request.get_json().get("avatar", "🐱")
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request"}), 400
+    avatar = data.get("avatar")
     if avatar not in AVATARS:
         return jsonify({"error": "Invalid avatar"}), 400
+    styles = {}
+    for field, options in AVATAR_STYLES.items():
+        if field in data:
+            value = data[field]
+            if not isinstance(value, str) or value not in options:
+                return jsonify({"error": "Invalid avatar style"}), 400
+            styles[field] = value
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("UPDATE users SET avatar = %s WHERE username = %s;", (avatar, session["user"]))
+    # Omitted fields keep their saved values for older clients.
+    cur.execute("""
+        UPDATE users SET avatar = %s,
+            avatar_background = COALESCE(%s, avatar_background),
+            avatar_hair = COALESCE(%s, avatar_hair),
+            avatar_outfit = COALESCE(%s, avatar_outfit),
+            avatar_accessory = COALESCE(%s, avatar_accessory)
+        WHERE username = %s
+        RETURNING avatar, avatar_background, avatar_hair, avatar_outfit, avatar_accessory;
+    """, (avatar, styles.get("avatar_background"), styles.get("avatar_hair"),
+          styles.get("avatar_outfit"), styles.get("avatar_accessory"), session["user"]))
+    saved = cur.fetchone()
     conn.commit()
     cur.close()
     conn.close()
-    return jsonify({"status": "ok", "avatar": avatar})
+    if not saved:
+        return jsonify({"error": "Account not found"}), 404
+    return jsonify({"status": "ok", **saved})
 
 
 @app.route("/api/bio", methods=["POST"])
@@ -1729,7 +1960,11 @@ def api_users():
         return jsonify([]), 401
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username, avatar, bio FROM users ORDER BY username ASC;")
+    cur.execute("""
+        SELECT username, avatar, bio, avatar_background, avatar_hair,
+               avatar_outfit, avatar_accessory
+        FROM users ORDER BY username ASC;
+    """)
     users = cur.fetchall()
     cur.close()
     conn.close()
@@ -1747,7 +1982,8 @@ def api_messages():
     cur = conn.cursor()
     if target == "ALL":
         cur.execute("""
-            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar
+            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar,
+                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE m.recipient = 'ALL'
@@ -1755,7 +1991,8 @@ def api_messages():
         """)
     else:
         cur.execute("""
-            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar
+            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar,
+                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
             FROM messages m
             LEFT JOIN users u ON m.sender = u.username
             WHERE (m.sender = %s AND m.recipient = %s) OR (m.sender = %s AND m.recipient = %s)
@@ -1829,6 +2066,75 @@ def api_chat_read():
     return jsonify({"status": "ok"})
 
 
+def utc_chat_day():
+    return datetime.now(timezone.utc).date()
+
+
+def record_chat_day(cur, sender, recipient):
+    # Group messages and self-messages never count as a friendship streak.
+    if sender == recipient or recipient == "ALL" or sender == "ALL":
+        return
+    user_a, user_b = sorted((sender, recipient))
+    day = utc_chat_day()
+    # An atomic upsert lets simultaneous messages from both friends count
+    # without overwriting each other's activity. No message content is stored here.
+    cur.execute("""
+        INSERT INTO chat_streak_days (user_a, user_b, chat_day, a_sent, b_sent)
+        SELECT %s, %s, %s, %s, %s FROM users WHERE username = %s
+        ON CONFLICT (user_a, user_b, chat_day) DO UPDATE SET
+            a_sent = chat_streak_days.a_sent OR EXCLUDED.a_sent,
+            b_sent = chat_streak_days.b_sent OR EXCLUDED.b_sent;
+    """, (user_a, user_b, day, sender == user_a, sender == user_b, recipient))
+
+
+def summarize_chat_streaks(rows, me, today):
+    friends = {}
+    for row in rows:
+        other = row["user_b"] if row["user_a"] == me else row["user_a"]
+        info = friends.setdefault(other, {"complete": set(), "you_sent_today": False,
+                                          "friend_sent_today": False})
+        day = row["chat_day"]
+        if row["a_sent"] and row["b_sent"]:
+            info["complete"].add(day)
+        if day == today:
+            you_are_a = row["user_a"] == me
+            info["you_sent_today"] = bool(row["a_sent"] if you_are_a else row["b_sent"])
+            info["friend_sent_today"] = bool(row["b_sent"] if you_are_a else row["a_sent"])
+    result = []
+    for friend, info in friends.items():
+        complete = info["complete"]
+        # Yesterday's streak remains active until the current UTC day ends.
+        day = today if today in complete else today - timedelta(days=1)
+        days = 0
+        while day in complete:
+            days += 1
+            day -= timedelta(days=1)
+        result.append({"friend": friend, "days": days,
+                       "you_sent_today": info["you_sent_today"],
+                       "friend_sent_today": info["friend_sent_today"]})
+    return result
+
+
+@app.route("/api/chat/streaks")
+def api_chat_streaks():
+    if "user" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    me = session["user"]
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT user_a, user_b, chat_day, a_sent, b_sent
+        FROM chat_streak_days
+        WHERE user_a = %s OR user_b = %s;
+    """, (me, me))
+    result = summarize_chat_streaks(cur.fetchall(), me, utc_chat_day())
+    cur.close()
+    conn.close()
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/send", methods=["POST"])
 def api_send():
     if "user" not in session:
@@ -1861,6 +2167,7 @@ def api_send():
         WHERE username <> %s AND (%s = 'ALL' OR username = %s)
         ON CONFLICT (username, message_id) DO NOTHING;
     """, (message_id, me, recipient, recipient))
+    record_chat_day(cur, me, recipient)
     conn.commit()
     cur.close()
     conn.close()
@@ -1932,7 +2239,8 @@ def api_leaderboard():
     board = {}
     for game in ("hoop", "bomb", "snake", "catch", "flappy", "candy"):
         cur.execute("""
-            SELECT s.username, s.best_score, COALESCE(u.avatar, '🐱') AS avatar
+            SELECT s.username, s.best_score, COALESCE(u.avatar, '🐱') AS avatar,
+                   u.avatar_background, u.avatar_hair, u.avatar_outfit, u.avatar_accessory
             FROM scores s
             LEFT JOIN users u ON s.username = u.username
             WHERE s.game = %s
