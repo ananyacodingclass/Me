@@ -164,6 +164,7 @@ HTML_TEMPLATE = """
                 <button type="button" class="tab-btn" id="btnBomb" onclick="selectGame('bomb')">Click the Bombs</button>
                 <button type="button" class="tab-btn" id="btnSnake" onclick="selectGame('snake')">Pastel Snake</button>
                 <button type="button" class="tab-btn" id="btnCatch" onclick="selectGame('catch')">Star Catcher</button>
+                <button type="button" class="tab-btn" id="btnFlappy" style="grid-column: span 2;" onclick="selectGame('flappy')">Pastel Flappy Bird</button>
             </div>
 
             <!-- GAME 1: HOOP SHOOTING -->
@@ -217,6 +218,17 @@ HTML_TEMPLATE = """
                 <canvas id="catchCanvas" width="420" height="300"></canvas>
                 <button type="button" onclick="startCatchGame()">Start / Restart Catcher</button>
             </div>
+
+            <!-- GAME 5: PASTEL FLAPPY BIRD -->
+            <div id="gameFlappy" class="game-card" style="display: none;">
+                <div class="score-bar">
+                    <span>Score: <span id="flappyScore">0</span></span>
+                    <span>Best: <span id="flappyBest">0</span></span>
+                </div>
+                <p style="font-size: 13px; margin: 4px 0;">Click, tap, or press Spacebar to flap through the pastel pipes!</p>
+                <canvas id="flappyCanvas" width="420" height="300"></canvas>
+                <button type="button" onclick="startFlappy()">Start / Restart Flappy</button>
+            </div>
         </div>
 
         <!-- PAGE 3: LEADERBOARD -->
@@ -242,7 +254,7 @@ HTML_TEMPLATE = """
             }
 
             function selectGame(game) {
-                ["hoop", "bomb", "snake", "catch"].forEach(g => {
+                ["hoop", "bomb", "snake", "catch", "flappy"].forEach(g => {
                     const cap = g.charAt(0).toUpperCase() + g.slice(1);
                     document.getElementById("game" + cap).style.display = game === g ? "block" : "none";
                     document.getElementById("btn" + cap).classList.toggle("active", game === g);
@@ -269,7 +281,8 @@ HTML_TEMPLATE = """
                     hoop: "🏀 Hoop Shooting",
                     bomb: "💣 Click the Bombs",
                     snake: "🐍 Pastel Snake",
-                    catch: "⭐ Star Catcher"
+                    catch: "⭐ Star Catcher",
+                    flappy: "🐦 Pastel Flappy Bird"
                 };
                 container.innerHTML = "";
                 Object.keys(titles).forEach(gameKey => {
@@ -426,17 +439,14 @@ HTML_TEMPLATE = """
             function loopHoop() {
                 hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height);
 
-                // Move hoop + backboard assembly
                 hoopX += hoopDir;
                 if (hoopX > 335 || hoopX < 190) hoopDir *= -1;
 
-                // Backboard rectangle coordinates
                 const bbX = hoopX + 30;
                 const bbY = hoopY - 62;
                 const bbW = 12;
                 const bbH = 76;
 
-                // Draw Backboard with inner shooter's square
                 hCtx.fillStyle = "#F7FBFC";
                 hCtx.fillRect(bbX, bbY, bbW, bbH);
                 hCtx.strokeStyle = "#483D8B";
@@ -445,7 +455,6 @@ HTML_TEMPLATE = """
                 hCtx.fillStyle = "#6A5ACD";
                 hCtx.fillRect(bbX, hoopY - 26, 4, 24);
 
-                // Draw Rim
                 const rimLeftX = hoopX - 28;
                 const rimRightX = hoopX + 30;
                 hCtx.strokeStyle = "#6A5ACD";
@@ -455,7 +464,6 @@ HTML_TEMPLATE = """
                 hCtx.lineTo(rimRightX, hoopY);
                 hCtx.stroke();
 
-                // Aim guide line
                 if (dragging) {
                     hCtx.strokeStyle = "#6A5ACD";
                     hCtx.setLineDash([5, 5]);
@@ -467,13 +475,11 @@ HTML_TEMPLATE = """
                     hCtx.setLineDash([]);
                 }
 
-                // Ball physics + Backboard & Front Rim Bounce Collisions
                 if (ball.shooting) {
                     ball.x += ball.vx;
                     ball.y += ball.vy;
                     ball.vy += 0.42;
 
-                    // 1. Backboard collision (circle vs rectangle)
                     const closestX = Math.max(bbX, Math.min(ball.x, bbX + bbW));
                     const closestY = Math.max(bbY, Math.min(ball.y, bbY + bbH));
                     const dx = ball.x - closestX;
@@ -483,19 +489,16 @@ HTML_TEMPLATE = """
                     if (dist < ball.r) {
                         const overlap = ball.r - dist;
                         if (Math.abs(dx) > Math.abs(dy)) {
-                            // Hit front or back face of backboard -> bounce horizontally!
                             const sign = dx >= 0 ? 1 : -1;
                             ball.x += sign * overlap;
                             ball.vx = -ball.vx * 0.65 + (sign * hoopDir * 0.4);
                         } else {
-                            // Hit top or bottom edge of backboard -> bounce vertically!
                             const sign = dy >= 0 ? 1 : -1;
                             ball.y += sign * overlap;
                             ball.vy = -ball.vy * 0.65;
                         }
                     }
 
-                    // 2. Front rim tip bounce collision
                     const rimDx = ball.x - rimLeftX;
                     const rimDy = ball.y - hoopY;
                     const rimDist = Math.hypot(rimDx, rimDy);
@@ -511,7 +514,6 @@ HTML_TEMPLATE = """
                         }
                     }
 
-                    // 3. Score detection (passing downward through hoop opening)
                     if (!ball.scored && ball.vy > 0 && ball.x > rimLeftX + 4 && ball.x < rimRightX - 4 && Math.abs(ball.y - hoopY) < 12) {
                         ball.scored = true;
                         hoopScore++;
@@ -523,7 +525,6 @@ HTML_TEMPLATE = """
                         document.getElementById("hoopBest").textContent = hoopBest;
                     }
 
-                    // 4. Out-of-bounds reset
                     if (ball.y > hCanvas.height + 25 || ball.x > hCanvas.width + 25 || ball.x < -25) {
                         if (!ball.scored) {
                             hoopScore = 0;
@@ -533,7 +534,6 @@ HTML_TEMPLATE = """
                     }
                 }
 
-                // Draw Basketball
                 hCtx.fillStyle = "#6A5ACD";
                 hCtx.beginPath();
                 hCtx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
@@ -620,12 +620,12 @@ HTML_TEMPLATE = """
                         bCtx.lineTo(t.x + 8, t.y - t.r - 10);
                         bCtx.stroke();
                     } else {
-                        bCtx.fillStyle = "#8A7CE0";
+                        bCtx.fillStyle = "#6A5ACD";
                         bCtx.beginPath();
                         bCtx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
                         bCtx.fill();
-                        bCtx.fillStyle = "#FFFFFF";
-                        bCtx.font = "bold 12px Arial";
+                        bCtx.fillStyle = "#F7FBFC";
+                        bCtx.font = "bold 10px Arial";
                         bCtx.textAlign = "center";
                         bCtx.fillText("SAFE", t.x, t.y + 4);
                     }
@@ -650,15 +650,19 @@ HTML_TEMPLATE = """
             const sCanvas = document.getElementById("snakeCanvas");
             const sCtx = sCanvas.getContext("2d");
             const grid = 20;
-            let snake = [], sDir = { x: 1, y: 0 }, food = { x: 10, y: 7 }, snakeScore = 0, snakeBest = 0, snakeRunning = false;
+            let snake = [], snakeDir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 };
+            let food = { x: 10, y: 7 }, snakeScore = 0, snakeBest = 0, snakeRunning = false, snakeInterval = null;
 
             function startSnake() {
-                snake = [{ x: 6, y: 7 }, { x: 5, y: 7 }, { x: 4, y: 7 }];
-                sDir = { x: 1, y: 0 };
+                snake = [{ x: 8, y: 7 }, { x: 7, y: 7 }, { x: 6, y: 7 }];
+                snakeDir = { x: 1, y: 0 };
+                nextDir = { x: 1, y: 0 };
                 snakeScore = 0;
                 snakeRunning = true;
                 document.getElementById("snakeScore").textContent = 0;
                 placeFood();
+                if (snakeInterval) clearInterval(snakeInterval);
+                snakeInterval = setInterval(stepSnake, 130);
             }
 
             function placeFood() {
@@ -669,34 +673,33 @@ HTML_TEMPLATE = """
             }
 
             function setSnakeDir(dx, dy) {
-                if (dx !== -sDir.x || dy !== -sDir.y) {
-                    sDir = { x: dx, y: dy };
+                if (dx !== -snakeDir.x && dy !== -snakeDir.y) {
+                    nextDir = { x: dx, y: dy };
                 }
             }
 
-            document.addEventListener("keydown", e => {
+            window.addEventListener("keydown", e => {
+                if (document.getElementById("gameSnake").style.display === "none") return;
+                if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
                 if (e.key === "ArrowUp") setSnakeDir(0, -1);
                 if (e.key === "ArrowDown") setSnakeDir(0, 1);
                 if (e.key === "ArrowLeft") setSnakeDir(-1, 0);
                 if (e.key === "ArrowRight") setSnakeDir(1, 0);
             });
 
-            setInterval(() => {
-                sCtx.clearRect(0, 0, sCanvas.width, sCanvas.height);
-                if (!snakeRunning) {
-                    sCtx.fillStyle = "#483D8B";
-                    sCtx.font = "bold 18px Arial";
-                    sCtx.textAlign = "center";
-                    sCtx.fillText("Press Start Snake to Play!", sCanvas.width / 2, sCanvas.height / 2);
-                    return;
-                }
+            function stepSnake() {
+                if (!snakeRunning) return;
+                snakeDir = nextDir;
+                const head = { x: snake[0].x + snakeDir.x, y: snake[0].y + snakeDir.y };
 
-                const head = { x: snake[0].x + sDir.x, y: snake[0].y + sDir.y };
-                const maxX = sCanvas.width / grid, maxY = sCanvas.height / grid;
+                const maxX = sCanvas.width / grid;
+                const maxY = sCanvas.height / grid;
 
                 if (head.x < 0 || head.x >= maxX || head.y < 0 || head.y >= maxY || snake.some(s => s.x === head.x && s.y === head.y)) {
                     snakeRunning = false;
-                    submitScore("snake", snakeScore);
+                    clearInterval(snakeInterval);
+                    submitScore("snake", snakeBest);
+                    drawSnake("Game Over! Score: " + snakeScore);
                     return;
                 }
 
@@ -710,25 +713,38 @@ HTML_TEMPLATE = """
                 } else {
                     snake.pop();
                 }
+                drawSnake();
+            }
 
+            function drawSnake(msg) {
+                sCtx.clearRect(0, 0, sCanvas.width, sCanvas.height);
                 sCtx.fillStyle = "#9B4D6A";
                 sCtx.beginPath();
-                sCtx.arc(food.x * grid + grid / 2, food.y * grid + grid / 2, grid / 2.3, 0, Math.PI * 2);
+                sCtx.arc(food.x * grid + grid / 2, food.y * grid + grid / 2, grid / 2 - 2, 0, Math.PI * 2);
                 sCtx.fill();
 
-                snake.forEach((seg, i) => {
-                    sCtx.fillStyle = i === 0 ? "#483D8B" : "#6A5ACD";
-                    sCtx.fillRect(seg.x * grid + 1, seg.y * grid + 1, grid - 2, grid - 2);
+                snake.forEach((part, idx) => {
+                    sCtx.fillStyle = idx === 0 ? "#483D8B" : "#6A5ACD";
+                    sCtx.fillRect(part.x * grid + 1, part.y * grid + 1, grid - 2, grid - 2);
                 });
-            }, 130);
+
+                if (msg) {
+                    sCtx.fillStyle = "#483D8B";
+                    sCtx.font = "bold 18px Arial";
+                    sCtx.textAlign = "center";
+                    sCtx.fillText(msg, sCanvas.width / 2, sCanvas.height / 2);
+                }
+            }
+            drawSnake("Press Start to Play!");
 
             // --- GAME 4: STAR CATCHER ---
             const cCanvas = document.getElementById("catchCanvas");
             const cCtx = cCanvas.getContext("2d");
-            let paddleX = 175, items = [], catchScore = 0, catchLives = 3, catchRunning = false, catchSpawn = 0;
+            let catcher = { x: 180, y: 270, w: 64, h: 14 };
+            let drops = [], catchScore = 0, catchLives = 3, catchRunning = false, dropTimer = 0;
 
             function startCatchGame() {
-                items = [];
+                drops = [];
                 catchScore = 0;
                 catchLives = 3;
                 catchRunning = true;
@@ -738,7 +754,7 @@ HTML_TEMPLATE = """
 
             cCanvas.addEventListener("pointermove", e => {
                 const p = getPos(cCanvas, e);
-                paddleX = Math.max(0, Math.min(cCanvas.width - 75, p.x - 37));
+                catcher.x = Math.max(0, Math.min(cCanvas.width - catcher.w, p.x - catcher.w / 2));
             });
 
             function loopCatch() {
@@ -747,40 +763,54 @@ HTML_TEMPLATE = """
                     cCtx.fillStyle = "#483D8B";
                     cCtx.font = "bold 18px Arial";
                     cCtx.textAlign = "center";
-                    cCtx.fillText(catchLives <= 0 ? "Game Over! Caught: " + catchScore : "Press Start Catcher to Play!", cCanvas.width / 2, cCanvas.height / 2);
+                    cCtx.fillText(catchLives <= 0 ? "Game Over! Caught: " + catchScore : "Press Start to Play!", cCanvas.width / 2, cCanvas.height / 2);
                     requestAnimationFrame(loopCatch);
                     return;
                 }
 
-                catchSpawn++;
-                if (catchSpawn > Math.max(18, 42 - catchScore)) {
-                    catchSpawn = 0;
-                    items.push({
+                cCtx.fillStyle = "#483D8B";
+                cCtx.fillRect(catcher.x, catcher.y, catcher.w, catcher.h);
+
+                dropTimer++;
+                if (dropTimer > Math.max(20, 50 - catchScore)) {
+                    dropTimer = 0;
+                    drops.push({
                         x: 20 + Math.random() * (cCanvas.width - 40),
                         y: -15,
-                        vy: 2.5 + Math.min(4, catchScore * 0.12),
-                        good: Math.random() > 0.25
+                        r: 12,
+                        vy: 2.5 + Math.random() * 2 + (catchScore * 0.05),
+                        isHazard: Math.random() < 0.28
                     });
                 }
 
-                cCtx.fillStyle = "#483D8B";
-                cCtx.fillRect(paddleX, cCanvas.height - 22, 75, 12);
+                for (let i = drops.length - 1; i >= 0; i--) {
+                    const d = drops[i];
+                    d.y += d.vy;
 
-                for (let i = items.length - 1; i >= 0; i--) {
-                    const it = items[i];
-                    it.y += it.vy;
-
-                    cCtx.fillStyle = it.good ? "#6A5ACD" : "#b00020";
+                    cCtx.fillStyle = d.isHazard ? "#b00020" : "#6A5ACD";
                     cCtx.beginPath();
-                    cCtx.arc(it.x, it.y, 11, 0, Math.PI * 2);
+                    cCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
                     cCtx.fill();
 
-                    if (it.y >= cCanvas.height - 30 && it.y <= cCanvas.height - 10 && it.x >= paddleX - 8 && it.x <= paddleX + 83) {
-                        items.splice(i, 1);
-                        if (it.good) {
+                    if (d.y + d.r >= catcher.y && d.y - d.r <= catcher.y + catcher.h && d.x >= catcher.x && d.x <= catcher.x + catcher.w) {
+                        drops.splice(i, 1);
+                        if (d.isHazard) {
+                            catchLives--;
+                            document.getElementById("catchLives").textContent = catchLives;
+                            if (catchLives <= 0) {
+                                catchRunning = false;
+                                submitScore("catch", catchScore);
+                            }
+                        } else {
                             catchScore++;
                             document.getElementById("catchScore").textContent = catchScore;
-                        } else {
+                        }
+                        continue;
+                    }
+
+                    if (d.y > cCanvas.height + 15) {
+                        drops.splice(i, 1);
+                        if (!d.isHazard) {
                             catchLives--;
                             document.getElementById("catchLives").textContent = catchLives;
                             if (catchLives <= 0) {
@@ -788,13 +818,162 @@ HTML_TEMPLATE = """
                                 submitScore("catch", catchScore);
                             }
                         }
-                    } else if (it.y > cCanvas.height + 15) {
-                        items.splice(i, 1);
                     }
                 }
                 requestAnimationFrame(loopCatch);
             }
             loopCatch();
+
+            // --- GAME 5: PASTEL FLAPPY BIRD ---
+            const fCanvas = document.getElementById("flappyCanvas");
+            const fCtx = fCanvas.getContext("2d");
+            let bird = { x: 90, y: 140, r: 12, vy: 0 };
+            let pipes = [], flappyScore = 0, flappyBest = 0, flappyRunning = false, flappyOver = false, pipeTimer = 0;
+
+            function startFlappy() {
+                bird = { x: 90, y: 140, r: 12, vy: 0 };
+                pipes = [];
+                flappyScore = 0;
+                flappyRunning = true;
+                flappyOver = false;
+                pipeTimer = 95;
+                document.getElementById("flappyScore").textContent = 0;
+            }
+
+            function flapBird() {
+                if (document.getElementById("gameFlappy").style.display === "none") return;
+                if (!flappyRunning) {
+                    startFlappy();
+                }
+                bird.vy = -5.6;
+            }
+
+            fCanvas.addEventListener("pointerdown", e => {
+                e.preventDefault();
+                flapBird();
+            });
+
+            window.addEventListener("keydown", e => {
+                if (e.code === "Space" && document.getElementById("gameFlappy").style.display !== "none") {
+                    e.preventDefault();
+                    flapBird();
+                }
+            });
+
+            function endFlappy() {
+                flappyRunning = false;
+                flappyOver = true;
+                submitScore("flappy", flappyBest);
+            }
+
+            function loopFlappy() {
+                fCtx.clearRect(0, 0, fCanvas.width, fCanvas.height);
+
+                if (!flappyRunning) {
+                    fCtx.fillStyle = "#483D8B";
+                    fCtx.font = "bold 18px Arial";
+                    fCtx.textAlign = "center";
+                    const msg = flappyOver ? "Bonk! Game Over! Score: " + flappyScore : "Click or Press Space to Flap!";
+                    fCtx.fillText(msg, fCanvas.width / 2, fCanvas.height / 2);
+                    requestAnimationFrame(loopFlappy);
+                    return;
+                }
+
+                // Bird physics
+                bird.vy += 0.28;
+                bird.y += bird.vy;
+
+                // Spawn pipes
+                pipeTimer++;
+                if (pipeTimer > 110) {
+                    pipeTimer = 0;
+                    const gap = 96;
+                    const minTop = 35;
+                    const maxTop = fCanvas.height - gap - 35;
+                    const topH = minTop + Math.random() * (maxTop - minTop);
+                    pipes.push({ x: fCanvas.width, w: 46, topH: topH, gap: gap, passed: false });
+                }
+
+                // Update & draw pipes
+                for (let i = pipes.length - 1; i >= 0; i--) {
+                    const p = pipes[i];
+                    p.x -= 2.4;
+
+                    const bottomY = p.topH + p.gap;
+                    const bottomH = fCanvas.height - bottomY;
+
+                    // Draw Top & Bottom Pipes
+                    fCtx.fillStyle = "#6A5ACD";
+                    fCtx.fillRect(p.x, 0, p.w, p.topH);
+                    fCtx.fillRect(p.x, bottomY, p.w, bottomH);
+
+                    fCtx.strokeStyle = "#483D8B";
+                    fCtx.lineWidth = 2;
+                    fCtx.strokeRect(p.x, 0, p.w, p.topH);
+                    fCtx.strokeRect(p.x, bottomY, p.w, bottomH);
+
+                    // Pipe Caps
+                    fCtx.fillStyle = "#483D8B";
+                    fCtx.fillRect(p.x - 3, p.topH - 12, p.w + 6, 12);
+                    fCtx.fillRect(p.x - 3, bottomY, p.w + 6, 12);
+
+                    // Score check
+                    if (!p.passed && p.x + p.w < bird.x) {
+                        p.passed = true;
+                        flappyScore++;
+                        if (flappyScore > flappyBest) {
+                            flappyBest = flappyScore;
+                        }
+                        document.getElementById("flappyScore").textContent = flappyScore;
+                        document.getElementById("flappyBest").textContent = flappyBest;
+                    }
+
+                    // Collision check (circle vs pipe rectangles)
+                    const inX = bird.x + bird.r - 2 > p.x && bird.x - bird.r + 2 < p.x + p.w;
+                    const hitTop = bird.y - bird.r + 2 < p.topH;
+                    const hitBottom = bird.y + bird.r - 2 > bottomY;
+                    if (inX && (hitTop || hitBottom)) {
+                        endFlappy();
+                    }
+
+                    if (p.x + p.w < -10) pipes.splice(i, 1);
+                }
+
+                // Floor & ceiling bounds
+                if (bird.y + bird.r >= fCanvas.height || bird.y - bird.r <= 0) {
+                    endFlappy();
+                }
+
+                // Draw Pastel Bird
+                fCtx.fillStyle = "#9B4D6A";
+                fCtx.beginPath();
+                fCtx.arc(bird.x, bird.y, bird.r, 0, Math.PI * 2);
+                fCtx.fill();
+                fCtx.strokeStyle = "#F7FBFC";
+                fCtx.lineWidth = 2;
+                fCtx.stroke();
+
+                // Bird eye & beak
+                fCtx.fillStyle = "#F7FBFC";
+                fCtx.beginPath();
+                fCtx.arc(bird.x + 4, bird.y - 3, 3.5, 0, Math.PI * 2);
+                fCtx.fill();
+                fCtx.fillStyle = "#483D8B";
+                fCtx.beginPath();
+                fCtx.arc(bird.x + 5, bird.y - 3, 1.5, 0, Math.PI * 2);
+                fCtx.fill();
+
+                fCtx.fillStyle = "#F7FBFC";
+                fCtx.beginPath();
+                fCtx.moveTo(bird.x + bird.r, bird.y - 2);
+                fCtx.lineTo(bird.x + bird.r + 7, bird.y + 1);
+                fCtx.lineTo(bird.x + bird.r, bird.y + 4);
+                fCtx.closePath();
+                fCtx.fill();
+
+                requestAnimationFrame(loopFlappy);
+            }
+            loopFlappy();
         </script>
     {% endif %}
 </div>
@@ -803,74 +982,82 @@ HTML_TEMPLATE = """
 """
 
 
+# --- FLASK ROUTES ---
+
 @app.route("/")
 def index():
-    if "user" in session:
-        return redirect(url_for("chat"))
-    return render_template_string(HTML_TEMPLATE, page="login")
-
-
-@app.route("/login", methods=["POST"])
-def login():
-    username = request.form["username"].strip()
-    password = request.form["password"]
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("SELECT password_hash FROM users WHERE username = %s", (username,))
-    row = cur.fetchone()
-    cur.close()
-    conn.close()
-
-    if row and row["password_hash"] == hash_password(password):
-        session["user"] = username
-        return redirect(url_for("chat"))
-    return render_template_string(HTML_TEMPLATE, page="login", error="Invalid username or password.")
-
-
-@app.route("/register", methods=["GET", "POST"])
-def register():
-    if request.method == "POST":
-        if request.form["invite"] != MASTER_INVITE_PASSWORD:
-            return render_template_string(HTML_TEMPLATE, page="register", error="Incorrect invite password!")
-        username = request.form["username"].strip()
-        pw_hash = hash_password(request.form["password"])
-
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("SELECT username FROM users WHERE username = %s", (username,))
-        if cur.fetchone():
-            cur.close()
-            conn.close()
-            return render_template_string(HTML_TEMPLATE, page="register", error="Username already taken.")
-
-        cur.execute("INSERT INTO users (username, password_hash) VALUES (%s, %s)", (username, pw_hash))
-        conn.commit()
-        cur.close()
-        conn.close()
-        return render_template_string(HTML_TEMPLATE, page="login", error="Account created! Please log in.")
-    return render_template_string(HTML_TEMPLATE, page="register")
-
-
-@app.route("/chat")
-def chat():
     if "user" not in session:
-        return redirect(url_for("index"))
+        return render_template_string(HTML_TEMPLATE, page="login")
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM users ORDER BY username ASC")
+    cur.execute("SELECT username FROM users ORDER BY username ASC;")
     all_users = [row["username"] for row in cur.fetchall()]
     cur.close()
     conn.close()
     return render_template_string(HTML_TEMPLATE, page="chat", user=session["user"], all_users=all_users)
 
 
+@app.route("/login", methods=["POST"])
+def login():
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM users WHERE username = %s;", (username,))
+    user = cur.fetchone()
+    cur.close()
+    conn.close()
+
+    if user and user["password_hash"] == hash_password(password):
+        session["user"] = username
+        return redirect(url_for("index"))
+    return render_template_string(HTML_TEMPLATE, page="login", error="Invalid username or password.")
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "GET":
+        return render_template_string(HTML_TEMPLATE, page="register")
+
+    invite = request.form.get("invite", "")
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+
+    if invite != MASTER_INVITE_PASSWORD:
+        return render_template_string(HTML_TEMPLATE, page="register", error="Invalid secret invite password.")
+    if not username or not password:
+        return render_template_string(HTML_TEMPLATE, page="register", error="Username and password are required.")
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("INSERT INTO users (username, password_hash) VALUES (%s, %s);", (username, hash_password(password)))
+        conn.commit()
+    except psycopg2.IntegrityError:
+        conn.rollback()
+        cur.close()
+        conn.close()
+        return render_template_string(HTML_TEMPLATE, page="register", error="Username already taken.")
+
+    cur.close()
+    conn.close()
+    session["user"] = username
+    return redirect(url_for("index"))
+
+
+@app.route("/logout")
+def logout():
+    session.pop("user", None)
+    return redirect(url_for("index"))
+
+
 @app.route("/api/users")
 def api_users():
     if "user" not in session:
-        return jsonify([])
+        return jsonify([]), 401
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM users ORDER BY username ASC")
+    cur.execute("SELECT username FROM users ORDER BY username ASC;")
     users = [row["username"] for row in cur.fetchall()]
     cur.close()
     conn.close()
@@ -880,52 +1067,53 @@ def api_users():
 @app.route("/api/messages")
 def api_messages():
     if "user" not in session:
-        return jsonify([])
+        return jsonify([]), 401
     me = session["user"]
     target = request.args.get("with", "ALL")
 
     conn = get_db()
     cur = conn.cursor()
     if target == "ALL":
-        cur.execute("SELECT id, sender, text FROM messages WHERE recipient = 'ALL' ORDER BY id ASC")
+        cur.execute("SELECT id, sender, text FROM messages WHERE recipient = 'ALL' ORDER BY id ASC LIMIT 100;")
     else:
         cur.execute("""
             SELECT id, sender, text FROM messages
             WHERE (sender = %s AND recipient = %s) OR (sender = %s AND recipient = %s)
-            ORDER BY id ASC
+            ORDER BY id ASC LIMIT 100;
         """, (me, target, target, me))
-    rows = cur.fetchall()
+    msgs = cur.fetchall()
     cur.close()
     conn.close()
-    return jsonify(rows)
+    return jsonify(msgs)
 
 
 @app.route("/api/send", methods=["POST"])
 def api_send():
     if "user" not in session:
-        return jsonify({"status": "unauthorized"}), 401
+        return jsonify({"error": "Unauthorized"}), 401
     data = request.get_json()
-    text = data.get("text", "").strip()
     recipient = data.get("recipient", "ALL")
+    text = data.get("text", "").strip()
+    if not text:
+        return jsonify({"error": "Empty message"}), 400
 
-    if text:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("INSERT INTO messages (sender, recipient, text) VALUES (%s, %s, %s)", (session["user"], recipient, text))
-        conn.commit()
-        cur.close()
-        conn.close()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("INSERT INTO messages (sender, recipient, text) VALUES (%s, %s, %s);", (session["user"], recipient, text))
+    conn.commit()
+    cur.close()
+    conn.close()
     return jsonify({"status": "ok"})
 
 
 @app.route("/api/delete_message", methods=["POST"])
 def api_delete_message():
     if "user" not in session:
-        return jsonify({"status": "unauthorized"}), 401
+        return jsonify({"error": "Unauthorized"}), 401
     msg_id = request.get_json().get("id")
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("DELETE FROM messages WHERE id = %s AND sender = %s", (msg_id, session["user"]))
+    cur.execute("DELETE FROM messages WHERE id = %s AND sender = %s;", (msg_id, session["user"]))
     conn.commit()
     cur.close()
     conn.close()
@@ -935,18 +1123,15 @@ def api_delete_message():
 @app.route("/api/clear_chat", methods=["POST"])
 def api_clear_chat():
     if "user" not in session:
-        return jsonify({"status": "unauthorized"}), 401
+        return jsonify({"error": "Unauthorized"}), 401
     me = session["user"]
     target = request.get_json().get("recipient", "ALL")
     conn = get_db()
     cur = conn.cursor()
     if target == "ALL":
-        cur.execute("DELETE FROM messages WHERE recipient = 'ALL'")
+        cur.execute("DELETE FROM messages WHERE recipient = 'ALL';")
     else:
-        cur.execute("""
-            DELETE FROM messages
-            WHERE (sender = %s AND recipient = %s) OR (sender = %s AND recipient = %s)
-        """, (me, target, target, me))
+        cur.execute("DELETE FROM messages WHERE (sender = %s AND recipient = %s) OR (sender = %s AND recipient = %s);", (me, target, target, me))
     conn.commit()
     cur.close()
     conn.close()
@@ -956,50 +1141,41 @@ def api_clear_chat():
 @app.route("/api/score", methods=["POST"])
 def api_score():
     if "user" not in session:
-        return jsonify({"status": "unauthorized"}), 401
+        return jsonify({"error": "Unauthorized"}), 401
     data = request.get_json()
     game = data.get("game")
     score = int(data.get("score", 0))
-    if game in ("hoop", "bomb", "snake", "catch") and score > 0:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("""
-            INSERT INTO scores (username, game, best_score)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (username, game)
-            DO UPDATE SET best_score = GREATEST(scores.best_score, EXCLUDED.best_score)
-        """, (session["user"], game, score))
-        conn.commit()
-        cur.close()
-        conn.close()
+    if game not in ("hoop", "bomb", "snake", "catch", "flappy"):
+        return jsonify({"error": "Invalid game"}), 400
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO scores (username, game, best_score)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (username, game)
+        DO UPDATE SET best_score = GREATEST(scores.best_score, EXCLUDED.best_score);
+    """, (session["user"], game, score))
+    conn.commit()
+    cur.close()
+    conn.close()
     return jsonify({"status": "ok"})
 
 
 @app.route("/api/leaderboard")
 def api_leaderboard():
     if "user" not in session:
-        return jsonify({})
+        return jsonify({}), 401
     conn = get_db()
     cur = conn.cursor()
-    result = {}
-    for game in ("hoop", "bomb", "snake", "catch"):
-        cur.execute("""
-            SELECT username, best_score FROM scores
-            WHERE game = %s
-            ORDER BY best_score DESC
-            LIMIT 10
-        """, (game,))
-        result[game] = cur.fetchall()
+    board = {}
+    for game in ("hoop", "bomb", "snake", "catch", "flappy"):
+        cur.execute("SELECT username, best_score FROM scores WHERE game = %s ORDER BY best_score DESC LIMIT 5;", (game,))
+        board[game] = cur.fetchall()
     cur.close()
     conn.close()
-    return jsonify(result)
-
-
-@app.route("/logout")
-def logout():
-    session.pop("user", None)
-    return redirect(url_for("index"))
+    return jsonify(board)
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+    app.run(debug=True)
