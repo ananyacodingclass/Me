@@ -9,46 +9,63 @@ app.secret_key = os.environ.get("SECRET_KEY", "super_secret_session_key_change_m
 MASTER_INVITE_PASSWORD = "secret123"
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
+AVATARS = [
+    "🐱", "🐶", "🐰", "🦊",
+    "🐻", "🐼", "🐨", "🐸",
+    "🦄", "🐧", "🐤", "🦋",
+    "🌸", "⭐", "🍓", "🎮"
+]
+
+_db_initialized = False
+
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
-
-
-def init_db():
+    global _db_initialized
     if not DATABASE_URL:
-        return
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY,
-            password_hash TEXT NOT NULL
-        );
-    """)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS messages (
-            id SERIAL PRIMARY KEY,
-            sender TEXT NOT NULL,
-            recipient TEXT NOT NULL,
-            text TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS scores (
-            username TEXT NOT NULL,
-            game TEXT NOT NULL,
-            best_score INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (username, game)
-        );
-    """)
-    conn.commit()
-    cur.close()
-    conn.close()
+        raise RuntimeError("DATABASE_URL environment variable is not set.")
+    conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    if not _db_initialized:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                password_hash TEXT NOT NULL,
+                avatar TEXT NOT NULL DEFAULT '🐱'
+            );
+        """)
+        cur.execute("""
+            ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '🐱';
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS messages (
+                id SERIAL PRIMARY KEY,
+                sender TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS scores (
+                username TEXT NOT NULL,
+                game TEXT NOT NULL,
+                best_score INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (username, game)
+            );
+        """)
+        conn.commit()
+        cur.close()
+        _db_initialized = True
+    return conn
 
 
 if DATABASE_URL:
-    init_db()
+    try:
+        conn = get_db()
+        conn.close()
+    except Exception:
+        pass
 
 
 def hash_password(password):
@@ -68,6 +85,10 @@ HTML_TEMPLATE = """
         input, select { width: 100%; padding: 10px; margin: 8px 0; border: none; border-radius: 6px; background-color: #F7FBFC; color: #483D8B; box-sizing: border-box; font-size: 14px; }
         button { width: 100%; padding: 10px; background-color: #6A5ACD; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; margin-top: 8px; font-size: 14px; }
         button:hover { background-color: #483D8B; }
+        .pw-wrap { position: relative; margin: 8px 0; }
+        .pw-wrap input { margin: 0; padding-right: 64px; }
+        .pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: auto; margin: 0; padding: 5px 10px; font-size: 12px; background-color: #D6E6F2; color: #483D8B; border: 1px solid #6A5ACD; border-radius: 5px; }
+        .pw-toggle:hover { background-color: #6A5ACD; color: white; }
         .btn-danger { background-color: #9B4D6A; width: auto; padding: 6px 12px; font-size: 12px; margin-top: 0; }
         .btn-danger:hover { background-color: #7A3852; }
         .chat-box { background-color: #F7FBFC; height: 300px; overflow-y: auto; padding: 15px; border-radius: 8px; margin: 12px 0; }
@@ -77,16 +98,17 @@ HTML_TEMPLATE = """
         .del-msg-btn:hover { background: transparent; color: #483D8B; }
         .sender { font-weight: bold; color: #6A5ACD; }
         .error { color: #b00020; text-align: center; font-weight: bold; }
+        .success { color: #1b6b3a; text-align: center; font-weight: bold; font-size: 14px; }
         .link { text-align: center; margin-top: 15px; font-size: 14px; }
         a { color: #483D8B; text-decoration: none; font-weight: bold; }
         .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
         .chat-controls { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
-        .badge { background-color: #6A5ACD; color: white; padding: 5px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+        .badge { background-color: #6A5ACD; color: white; padding: 5px 12px; border-radius: 12px; font-size: 13px; font-weight: bold; }
         .nav-tabs { display: flex; gap: 6px; margin-bottom: 15px; }
-        .tab-btn { flex: 1; padding: 9px 6px; background-color: #D6E6F2; color: #483D8B; border: 2px solid #6A5ACD; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 0; font-size: 13px; }
+        .tab-btn { flex: 1; padding: 9px 6px; background-color: #D6E6F2; color: #483D8B; border: 2px solid #6A5ACD; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 0; font-size: 12px; }
         .tab-btn.active { background-color: #6A5ACD; color: white; }
         .game-selector { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
-        .game-card { background-color: #F7FBFC; border-radius: 10px; padding: 12px; text-align: center; }
+        .game-card, .profile-card { background-color: #F7FBFC; border-radius: 10px; padding: 14px; text-align: center; }
         canvas { background-color: #D6E6F2; border-radius: 8px; border: 2px solid #6A5ACD; display: block; margin: 10px auto; max-width: 100%; cursor: pointer; touch-action: none; }
         .score-bar { display: flex; justify-content: space-around; font-weight: bold; font-size: 15px; margin-bottom: 6px; }
         .lb-card { background-color: #F7FBFC; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
@@ -97,6 +119,11 @@ HTML_TEMPLATE = """
         .dpad button { margin: 0; padding: 12px; font-size: 16px; }
         .snake-restart-wrap { border-top: 1px solid #D6E6F2; padding-top: 14px; margin-top: 8px; }
         .snake-restart-btn { background-color: #483D8B; width: 65%; margin: 0 auto; display: block; }
+        .avatar-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+        .avatar-opt { background-color: #D6E6F2; color: #483D8B; border: 2px solid transparent; border-radius: 10px; font-size: 24px; padding: 8px; margin: 0; cursor: pointer; }
+        .avatar-opt:hover { background-color: #B9D7EA; }
+        .avatar-opt.selected { border-color: #6A5ACD; background-color: #F7FBFC; box-shadow: 0 0 0 2px #6A5ACD; }
+        .profile-preview { font-size: 54px; background-color: #D6E6F2; width: 88px; height: 88px; line-height: 88px; border-radius: 50%; margin: 0 auto 10px auto; border: 3px solid #6A5ACD; }
     </style>
 </head>
 <body>
@@ -107,7 +134,10 @@ HTML_TEMPLATE = """
         <h2>Welcome Back</h2>
         <form method="POST" action="/login">
             <input type="text" name="username" placeholder="Username" required>
-            <input type="password" name="password" placeholder="Your Password" required>
+            <div class="pw-wrap">
+                <input type="password" id="loginPw" name="password" placeholder="Your Password" required>
+                <button type="button" class="pw-toggle" onclick="togglePw('loginPw', this)">Show</button>
+            </div>
             <button type="submit">Log In</button>
         </form>
         <div class="link"><a href="/register">Have an Invite Code? Create Account</a></div>
@@ -115,23 +145,37 @@ HTML_TEMPLATE = """
     {% elif page == 'register' %}
         <h2>Create Account</h2>
         <form method="POST" action="/register">
-            <input type="password" name="invite" placeholder="Secret Invite Password" required>
+            <div class="pw-wrap">
+                <input type="password" id="regInvite" name="invite" placeholder="Secret Invite Password" required>
+                <button type="button" class="pw-toggle" onclick="togglePw('regInvite', this)">Show</button>
+            </div>
             <input type="text" name="username" placeholder="Choose Username" required>
-            <input type="password" name="password" placeholder="Create Password" required>
+            <div class="pw-wrap">
+                <input type="password" id="regPw" name="password" placeholder="Create Password" required>
+                <button type="button" class="pw-toggle" onclick="togglePw('regPw', this)">Show</button>
+            </div>
+            <p style="font-size: 13px; font-weight: bold; margin: 10px 0 4px 0; text-align: center;">Pick Your Starting Avatar:</p>
+            <input type="hidden" name="avatar" id="regAvatarInput" value="🐱">
+            <div class="avatar-grid">
+                {% for av in avatars %}
+                    <button type="button" class="avatar-opt {% if loop.first %}selected{% endif %}" onclick="pickRegAvatar('{{ av }}', this)">{{ av }}</button>
+                {% endfor %}
+            </div>
             <button type="submit">Register</button>
         </form>
         <div class="link"><a href="/">Back to Login</a></div>
 
     {% elif page == 'chat' %}
         <div class="top-bar">
-            <span class="badge">You: {{ user }}</span>
+            <span class="badge" id="topUserBadge">{{ avatar }} {{ user }}</span>
             <a href="/logout">Log Out</a>
         </div>
 
         <div class="nav-tabs">
-            <button type="button" class="tab-btn active" id="tabChat" onclick="switchPage('chat')">Page 1: Chat</button>
-            <button type="button" class="tab-btn" id="tabGames" onclick="switchPage('games')">Page 2: Games</button>
-            <button type="button" class="tab-btn" id="tabBoard" onclick="switchPage('board')">Page 3: Leaderboard</button>
+            <button type="button" class="tab-btn active" id="tabChat" onclick="switchPage('chat')">Chat</button>
+            <button type="button" class="tab-btn" id="tabGames" onclick="switchPage('games')">Games</button>
+            <button type="button" class="tab-btn" id="tabBoard" onclick="switchPage('board')">Leaderboard</button>
+            <button type="button" class="tab-btn" id="tabProfile" onclick="switchPage('profile')">Profile</button>
         </div>
 
         <!-- PAGE 1: CHAT -->
@@ -143,8 +187,8 @@ HTML_TEMPLATE = """
             <select id="recipientSelect" onchange="changeChat()">
                 <option value="ALL">Everyone (Group Chat)</option>
                 {% for u in all_users %}
-                    {% if u != user %}
-                        <option value="{{ u }}">{{ u }} (Direct Message)</option>
+                    {% if u.username != user %}
+                        <option value="{{ u.username }}">{{ u.avatar }} {{ u.username }} (Direct Message)</option>
                     {% endif %}
                 {% endfor %}
             </select>
@@ -238,8 +282,49 @@ HTML_TEMPLATE = """
             <button type="button" onclick="fetchLeaderboard()">Refresh Leaderboard</button>
         </div>
 
+        <!-- PAGE 4: PROFILE -->
+        <div id="pageProfile" style="display: none;">
+            <div class="profile-card">
+                <h3>Your Profile</h3>
+                <div class="profile-preview" id="profileAvatarPreview">{{ avatar }}</div>
+                <p style="font-weight: bold; font-size: 16px; margin: 4px 0 12px 0;">{{ user }}</p>
+                <p style="font-size: 13px; margin: 0 0 8px 0;">Choose a custom avatar for chat & leaderboards:</p>
+                <div class="avatar-grid" id="profileAvatarGrid">
+                    {% for av in avatars %}
+                        <button type="button" class="avatar-opt {% if av == avatar %}selected{% endif %}" onclick="selectProfileAvatar('{{ av }}', this)">{{ av }}</button>
+                    {% endfor %}
+                </div>
+                <button type="button" onclick="saveAvatar()">Save Avatar</button>
+                <p class="success" id="avatarStatus" style="margin-top: 8px;"></p>
+            </div>
+        </div>
+    {% endif %}
+
+    <script>
+        function togglePw(inputId, btn) {
+            const inp = document.getElementById(inputId);
+            if (!inp) return;
+            if (inp.type === "password") {
+                inp.type = "text";
+                btn.textContent = "Hide";
+            } else {
+                inp.type = "password";
+                btn.textContent = "Show";
+            }
+        }
+
+        function pickRegAvatar(av, btn) {
+            document.getElementById("regAvatarInput").value = av;
+            document.querySelectorAll(".avatar-opt").forEach(b => b.classList.remove("selected"));
+            btn.classList.add("selected");
+        }
+    </script>
+
+    {% if page == 'chat' %}
         <script>
             const currentUser = "{{ user }}";
+            let currentAvatar = "{{ avatar }}";
+            let selectedProfileAvatar = "{{ avatar }}";
             let currentRecipient = "ALL";
             let lastMsgSignature = "";
 
@@ -247,10 +332,35 @@ HTML_TEMPLATE = """
                 document.getElementById("pageChat").style.display = page === "chat" ? "block" : "none";
                 document.getElementById("pageGames").style.display = page === "games" ? "block" : "none";
                 document.getElementById("pageBoard").style.display = page === "board" ? "block" : "none";
+                document.getElementById("pageProfile").style.display = page === "profile" ? "block" : "none";
                 document.getElementById("tabChat").classList.toggle("active", page === "chat");
                 document.getElementById("tabGames").classList.toggle("active", page === "games");
                 document.getElementById("tabBoard").classList.toggle("active", page === "board");
+                document.getElementById("tabProfile").classList.toggle("active", page === "profile");
                 if (page === "board") fetchLeaderboard();
+            }
+
+            function selectProfileAvatar(av, btn) {
+                selectedProfileAvatar = av;
+                document.getElementById("profileAvatarPreview").textContent = av;
+                document.querySelectorAll("#profileAvatarGrid .avatar-opt").forEach(b => b.classList.remove("selected"));
+                btn.classList.add("selected");
+                document.getElementById("avatarStatus").textContent = "";
+            }
+
+            async function saveAvatar() {
+                const res = await fetch("/api/avatar", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ avatar: selectedProfileAvatar })
+                });
+                if (res.ok) {
+                    currentAvatar = selectedProfileAvatar;
+                    document.getElementById("topUserBadge").textContent = `${currentAvatar} ${currentUser}`;
+                    document.getElementById("avatarStatus").textContent = "Avatar saved!";
+                    lastMsgSignature = "";
+                    fetchMessages();
+                }
             }
 
             function selectGame(game) {
@@ -294,7 +404,8 @@ HTML_TEMPLATE = """
                         html += `<div style="font-size: 13px; color: #6A5ACD;">No scores yet — play to claim #1!</div>`;
                     } else {
                         list.forEach((entry, idx) => {
-                            html += `<div class="lb-row"><span><span class="lb-rank">#${idx + 1}</span> ${escapeHtml(entry.username)}</span><strong>${entry.best_score}</strong></div>`;
+                            const av = entry.avatar || "🐱";
+                            html += `<div class="lb-row"><span><span class="lb-rank">#${idx + 1}</span> ${escapeHtml(av)} ${escapeHtml(entry.username)}</span><strong>${entry.best_score}</strong></div>`;
                         });
                     }
                     card.innerHTML = html;
@@ -348,7 +459,7 @@ HTML_TEMPLATE = """
             async function fetchMessages() {
                 const res = await fetch("/api/messages?with=" + encodeURIComponent(currentRecipient));
                 const messages = await res.json();
-                const sig = messages.map(m => m.id).join(",");
+                const sig = messages.map(m => `${m.id}:${m.avatar}`).join(",");
                 if (sig === lastMsgSignature) return;
                 lastMsgSignature = sig;
 
@@ -357,10 +468,11 @@ HTML_TEMPLATE = """
                 messages.forEach(m => {
                     const div = document.createElement("div");
                     div.className = "msg";
+                    const av = m.avatar || "🐱";
                     const delBtn = m.sender === currentUser
                         ? `<button type="button" class="del-msg-btn" title="Delete message" onclick="deleteOneMessage(${m.id})">✕</button>`
                         : "";
-                    div.innerHTML = `<div class="msg-text"><span class="sender">${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
+                    div.innerHTML = `<div class="msg-text"><span class="sender">${escapeHtml(av)} ${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>${delBtn}`;
                     chatBox.appendChild(div);
                 });
                 chatBox.scrollTop = chatBox.scrollHeight;
@@ -374,10 +486,10 @@ HTML_TEMPLATE = """
 
                 select.innerHTML = '<option value="ALL">Everyone (Group Chat)</option>';
                 users.forEach(u => {
-                    if (u !== currentUser) {
+                    if (u.username !== currentUser) {
                         const opt = document.createElement("option");
-                        opt.value = u;
-                        opt.textContent = `${u} (Direct Message)`;
+                        opt.value = u.username;
+                        opt.textContent = `${u.avatar} ${u.username} (Direct Message)`;
                         select.appendChild(opt);
                     }
                 });
@@ -879,11 +991,9 @@ HTML_TEMPLATE = """
                     return;
                 }
 
-                // Bird physics
                 bird.vy += 0.28;
                 bird.y += bird.vy;
 
-                // Spawn pipes
                 pipeTimer++;
                 if (pipeTimer > 110) {
                     pipeTimer = 0;
@@ -894,7 +1004,6 @@ HTML_TEMPLATE = """
                     pipes.push({ x: fCanvas.width, w: 46, topH: topH, gap: gap, passed: false });
                 }
 
-                // Update & draw pipes
                 for (let i = pipes.length - 1; i >= 0; i--) {
                     const p = pipes[i];
                     p.x -= 2.4;
@@ -902,7 +1011,6 @@ HTML_TEMPLATE = """
                     const bottomY = p.topH + p.gap;
                     const bottomH = fCanvas.height - bottomY;
 
-                    // Draw Top & Bottom Pipes
                     fCtx.fillStyle = "#6A5ACD";
                     fCtx.fillRect(p.x, 0, p.w, p.topH);
                     fCtx.fillRect(p.x, bottomY, p.w, bottomH);
@@ -912,12 +1020,10 @@ HTML_TEMPLATE = """
                     fCtx.strokeRect(p.x, 0, p.w, p.topH);
                     fCtx.strokeRect(p.x, bottomY, p.w, bottomH);
 
-                    // Pipe Caps
                     fCtx.fillStyle = "#483D8B";
                     fCtx.fillRect(p.x - 3, p.topH - 12, p.w + 6, 12);
                     fCtx.fillRect(p.x - 3, bottomY, p.w + 6, 12);
 
-                    // Score check
                     if (!p.passed && p.x + p.w < bird.x) {
                         p.passed = true;
                         flappyScore++;
@@ -928,7 +1034,6 @@ HTML_TEMPLATE = """
                         document.getElementById("flappyBest").textContent = flappyBest;
                     }
 
-                    // Collision check (circle vs pipe rectangles)
                     const inX = bird.x + bird.r - 2 > p.x && bird.x - bird.r + 2 < p.x + p.w;
                     const hitTop = bird.y - bird.r + 2 < p.topH;
                     const hitBottom = bird.y + bird.r - 2 > bottomY;
@@ -939,12 +1044,10 @@ HTML_TEMPLATE = """
                     if (p.x + p.w < -10) pipes.splice(i, 1);
                 }
 
-                // Floor & ceiling bounds
                 if (bird.y + bird.r >= fCanvas.height || bird.y - bird.r <= 0) {
                     endFlappy();
                 }
 
-                // Draw Pastel Bird
                 fCtx.fillStyle = "#9B4D6A";
                 fCtx.beginPath();
                 fCtx.arc(bird.x, bird.y, bird.r, 0, Math.PI * 2);
@@ -953,7 +1056,6 @@ HTML_TEMPLATE = """
                 fCtx.lineWidth = 2;
                 fCtx.stroke();
 
-                // Bird eye & beak
                 fCtx.fillStyle = "#F7FBFC";
                 fCtx.beginPath();
                 fCtx.arc(bird.x + 4, bird.y - 3, 3.5, 0, Math.PI * 2);
@@ -990,11 +1092,20 @@ def index():
         return render_template_string(HTML_TEMPLATE, page="login")
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM users ORDER BY username ASC;")
-    all_users = [row["username"] for row in cur.fetchall()]
+    cur.execute("SELECT username, avatar FROM users ORDER BY username ASC;")
+    all_users = cur.fetchall()
+    me = next((u for u in all_users if u["username"] == session["user"]), None)
+    my_avatar = me["avatar"] if me else "🐱"
     cur.close()
     conn.close()
-    return render_template_string(HTML_TEMPLATE, page="chat", user=session["user"], all_users=all_users)
+    return render_template_string(
+        HTML_TEMPLATE,
+        page="chat",
+        user=session["user"],
+        avatar=my_avatar,
+        all_users=all_users,
+        avatars=AVATARS,
+    )
 
 
 @app.route("/login", methods=["POST"])
@@ -1017,27 +1128,33 @@ def login():
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "GET":
-        return render_template_string(HTML_TEMPLATE, page="register")
+        return render_template_string(HTML_TEMPLATE, page="register", avatars=AVATARS)
 
     invite = request.form.get("invite", "")
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
+    avatar = request.form.get("avatar", "🐱")
+    if avatar not in AVATARS:
+        avatar = "🐱"
 
     if invite != MASTER_INVITE_PASSWORD:
-        return render_template_string(HTML_TEMPLATE, page="register", error="Invalid secret invite password.")
+        return render_template_string(HTML_TEMPLATE, page="register", error="Invalid secret invite password.", avatars=AVATARS)
     if not username or not password:
-        return render_template_string(HTML_TEMPLATE, page="register", error="Username and password are required.")
+        return render_template_string(HTML_TEMPLATE, page="register", error="Username and password are required.", avatars=AVATARS)
 
     conn = get_db()
     cur = conn.cursor()
     try:
-        cur.execute("INSERT INTO users (username, password_hash) VALUES (%s, %s);", (username, hash_password(password)))
+        cur.execute(
+            "INSERT INTO users (username, password_hash, avatar) VALUES (%s, %s, %s);",
+            (username, hash_password(password), avatar),
+        )
         conn.commit()
     except psycopg2.IntegrityError:
         conn.rollback()
         cur.close()
         conn.close()
-        return render_template_string(HTML_TEMPLATE, page="register", error="Username already taken.")
+        return render_template_string(HTML_TEMPLATE, page="register", error="Username already taken.", avatars=AVATARS)
 
     cur.close()
     conn.close()
@@ -1051,14 +1168,31 @@ def logout():
     return redirect(url_for("index"))
 
 
+@app.route("/api/avatar", methods=["POST"])
+def api_avatar():
+    if "user" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    avatar = request.get_json().get("avatar", "🐱")
+    if avatar not in AVATARS:
+        return jsonify({"error": "Invalid avatar"}), 400
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("UPDATE users SET avatar = %s WHERE username = %s;", (avatar, session["user"]))
+    conn.commit()
+    cur.close()
+    conn.close()
+    return jsonify({"status": "ok", "avatar": avatar})
+
+
 @app.route("/api/users")
 def api_users():
     if "user" not in session:
         return jsonify([]), 401
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT username FROM users ORDER BY username ASC;")
-    users = [row["username"] for row in cur.fetchall()]
+    cur.execute("SELECT username, avatar FROM users ORDER BY username ASC;")
+    users = cur.fetchall()
     cur.close()
     conn.close()
     return jsonify(users)
@@ -1074,12 +1208,20 @@ def api_messages():
     conn = get_db()
     cur = conn.cursor()
     if target == "ALL":
-        cur.execute("SELECT id, sender, text FROM messages WHERE recipient = 'ALL' ORDER BY id ASC LIMIT 100;")
+        cur.execute("""
+            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar
+            FROM messages m
+            LEFT JOIN users u ON m.sender = u.username
+            WHERE m.recipient = 'ALL'
+            ORDER BY m.id ASC LIMIT 100;
+        """)
     else:
         cur.execute("""
-            SELECT id, sender, text FROM messages
-            WHERE (sender = %s AND recipient = %s) OR (sender = %s AND recipient = %s)
-            ORDER BY id ASC LIMIT 100;
+            SELECT m.id, m.sender, m.text, COALESCE(u.avatar, '🐱') AS avatar
+            FROM messages m
+            LEFT JOIN users u ON m.sender = u.username
+            WHERE (m.sender = %s AND m.recipient = %s) OR (m.sender = %s AND m.recipient = %s)
+            ORDER BY m.id ASC LIMIT 100;
         """, (me, target, target, me))
     msgs = cur.fetchall()
     cur.close()
@@ -1170,7 +1312,13 @@ def api_leaderboard():
     cur = conn.cursor()
     board = {}
     for game in ("hoop", "bomb", "snake", "catch", "flappy"):
-        cur.execute("SELECT username, best_score FROM scores WHERE game = %s ORDER BY best_score DESC LIMIT 5;", (game,))
+        cur.execute("""
+            SELECT s.username, s.best_score, COALESCE(u.avatar, '🐱') AS avatar
+            FROM scores s
+            LEFT JOIN users u ON s.username = u.username
+            WHERE s.game = %s
+            ORDER BY s.best_score DESC LIMIT 5;
+        """, (game,))
         board[game] = cur.fetchall()
     cur.close()
     conn.close()
